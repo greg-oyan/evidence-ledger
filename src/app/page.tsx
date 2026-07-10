@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
+import SourcePackWorkflow from "./SourcePackWorkflow";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import { SAMPLE_DOCUMENT, SAMPLE_LABEL } from "@/lib/sample";
 import {
@@ -116,8 +117,14 @@ export default function Home() {
     window.addEventListener("pageshow", restorePendingState);
 
     const params = new URLSearchParams(window.location.search);
+    const checkoutWorkflow = params.get("workflow");
     const cs = params.get("cs");
     const canceled = params.get("canceled");
+    // The source-pack component owns its Stripe return state and must retain
+    // the query string until it has captured the session id.
+    if (checkoutWorkflow === "source-pack") {
+      return () => window.removeEventListener("pageshow", restorePendingState);
+    }
     if (!cs && !canceled) {
       restorePendingState();
       return () => window.removeEventListener("pageshow", restorePendingState);
@@ -298,14 +305,14 @@ export default function Home() {
       if (!sawTerminal) {
         setError(
           response.ok
-            ? "The audit stream ended unexpectedly. Your existing payment is still available to retry; do not pay again."
-            : "The audit service could not verify this request. Your existing payment is still available to retry; do not pay again.",
+            ? "The audit stream ended unexpectedly, so the payment state is uncertain. Retry with the existing payment; do not pay again. If it was already claimed, keep your receipt and contact the site operator."
+            : "The audit service could not verify this request, so the payment state is uncertain. Retry with the existing payment; do not pay again. If it was already claimed, keep your receipt and contact the site operator.",
         );
         setPhase("error");
       }
     } catch {
       setError(
-        "We couldn't reach the audit service. Your document and existing payment are still available in this tab - please try again, and do not pay twice.",
+        "We couldn't reach the audit service, so the payment state is uncertain. Your document remains in this tab. Retry with the existing payment, do not pay again, and contact the site operator with your receipt if Stripe says it was already claimed.",
       );
       setPhase("error");
     } finally {
@@ -360,29 +367,34 @@ export default function Home() {
         </h1>
         <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/90">
           Evidence Ledger is for the person who has to sign off on a document they didn&rsquo;t
-          write. Paste it, and a seven-pass audit extracts the claims a reviewer would want
-          verified, hunts the document itself for real corroboration, and returns a
-          claim-by-claim ledger — every quoted passage checked character for character by
-          deterministic code.
+          write. Add the primary memo and the exhibits that are supposed to support it. Evidence
+          Ledger extracts the memo&rsquo;s claims, retrieves bounded candidate evidence from the
+          source pack, and returns a claim-by-claim verification ledger with every quote checked
+          against the parsed source by deterministic code.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <button
-            onClick={runDemo}
+            onClick={() =>
+              window.document
+                .getElementById("source-pack")
+                ?.scrollIntoView({ behavior: "smooth" })
+            }
             disabled={phase === "running" || phase === "paying"}
             className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
           >
-            Watch the free demo
+            Verify a source pack — {PRICE_DISPLAY}
           </button>
           <button
-            onClick={() => auditSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
+            onClick={runDemo}
+            disabled={phase === "running" || phase === "paying"}
             className="rounded border border-accent/60 px-5 py-2.5 text-sm font-semibold text-accent hover:bg-accent/10"
           >
-            Audit your document — {PRICE_DISPLAY}
+            Watch the free internal-audit demo
           </button>
         </div>
         <p className="mt-3 max-w-3xl text-xs text-muted">
-          The demo replays a precomputed audit of a synthetic sample memo — free, no signup. Paid
-          audits run live on your document.
+          The bundled demos replay synthetic, precomputed results — free, no signup, and no paid
+          API calls. Paid verification runs live on your memo and source pack.
         </p>
       </section>
 
@@ -390,43 +402,39 @@ export default function Home() {
       <section className="mb-12 grid gap-4 sm:grid-cols-3">
         <StepCard
           n="1"
-          title="Paste"
-          body={`Up to ${MAX_DOCUMENT_CHARS.toLocaleString()} characters. Processed in memory and never stored on our servers.`}
+          title="Memo plus exhibits"
+          body="Paste one primary memo and attach the PDF, DOCX, TXT, or CSV files that are supposed to substantiate it."
         />
         <StepCard
           n="2"
-          title="Seven-pass audit"
-          body="Claims are extracted and classified, hunted for supporting passages in three independent searches, judged against a fixed rubric (v1.0), and checked for internal contradictions."
+          title="Bounded retrieval"
+          body="Claims come only from the memo. Embeddings retrieve candidate chunks; bounded retries expand terms and route to likely sources when evidence is thin."
         />
         <StepCard
           n="3"
-          title="Evidence ledger"
-          body={`Every flag points to verbatim, machine-verified quotes — or to a documented absence: “${ABSENCE_STATEMENT}”`}
+          title="Source verification ledger"
+          body="Anthropic judges entailment, scope, and conflict. Deterministic code owns the final status and blocks every quote that does not exist in its parsed source."
         />
       </section>
 
+      <SourcePackWorkflow />
+
       {/* ---------- Differentiator ---------- */}
-      <section className="mb-12 rounded-lg border border-primary/30 bg-surface p-5">
-        <h2 className="text-base font-semibold">What a chatbot critique cannot promise</h2>
+      <section className="my-12 rounded-lg border border-primary/30 bg-surface p-5">
+        <h2 className="text-base font-semibold">What generic AI review cannot promise</h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-foreground/90">
-          A chatbot can assert anything about your document; nothing checks it. Here, every
-          quoted citation is verified character for character against your document by
-          deterministic code — not by a model — and anything the verifier cannot confirm never
-          renders. The ledger also never calls a claim &ldquo;false&rdquo;: a claim without
-          backing is reported as exactly what we know —{" "}
-          <span className="text-accent">&ldquo;{ABSENCE_STATEMENT}&rdquo;</span> — after three
-          independent search passes came up empty.
+          A chatbot can cite a filename or quote that was never in the packet. Here, the model can
+          propose only a chunk id and exact quote. Code then looks up the trusted parser metadata
+          and verifies the quote character for character; anything it cannot confirm is dropped
+          before the reviewer sees it.
         </p>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted">
-          Statuses are assigned by a tested, deterministic function, never by the model:{" "}
+          Embeddings rank candidates but never decide the outcome. Source-pack statuses are
+          assigned by a tested deterministic function:{" "}
           <span className="text-foreground/90">
-            Supported · Weakly supported · No support found · Contradicted · Opinion (not
-            scoreable)
+            Verified by source · Partially verified · Source conflicts with claim · Evidence not
+            provided · Not independently verifiable
           </span>
-          . The full scoring rubric is public —{" "}
-          <button onClick={() => setRubricOpen(true)} className="text-primary underline">
-            Rubric v1.0
-          </button>
           .
         </p>
       </section>
@@ -437,11 +445,17 @@ export default function Home() {
         className="scroll-mt-6 rounded-lg border border-border-subtle bg-surface p-4"
       >
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">Audit a document</h2>
+          <h2 className="text-base font-semibold">Internal consistency audit</h2>
           <span className="text-xs text-muted">
             One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
           </span>
         </div>
+        <p className="mb-3 max-w-3xl text-xs leading-relaxed text-muted">
+          Secondary workflow: checks a document against itself for internal support and
+          contradiction. It does not verify claims against external sources. The original
+          seven-pass M2 audit, free demo, rubric, payment gate, and recovery behavior remain
+          available here.
+        </p>
         <textarea
           value={document}
           onChange={(e) => setDocument(e.target.value)}

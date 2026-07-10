@@ -1,0 +1,39 @@
+{
+  "description": "Fictional clinic investment packet with one example of every M3 status.",
+  "primaryMemo": "primary-memo.txt",
+  "sources": [
+    { "file": "Exhibit-A-Pilot-Metrics.txt", "mimeType": "text/plain" },
+    { "file": "Exhibit-B-Training-Roster.csv", "mimeType": "text/csv" },
+    { "file": "Exhibit-C-Vendor-Proposal.txt", "mimeType": "text/plain" }
+  ],
+  "expected": [
+    {
+      "id": "intake-time",
+      "memoQuote": "reduced median patient intake time by 32%",
+      "status": "Verified by source",
+      "sourceQuote": "a 32% reduction"
+    },
+    {
+      "id": "training-scope",
+      "memoQuote": "95% of clinic staff",
+      "status": "Partially verified",
+      "sourceQuote": "frontline intake staff,76,80,95%"
+    },
+    {
+      "id": "license-price",
+      "memoQuote": "$180,000 per year",
+      "status": "Source conflicts with claim",
+      "sourceQuote": "$240,000 for two clinics"
+    },
+    {
+      "id": "penetration-test",
+      "memoQuote": "independent HIPAA penetration test",
+      "status": "Evidence not provided"
+    },
+    {
+      "id": "prudence-opinion",
+      "memoQuote": "most prudent path forward",
+      "status": "Not independently verifiable"
+    }
+  ]
+}

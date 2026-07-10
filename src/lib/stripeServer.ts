@@ -4,8 +4,18 @@
 
 import Stripe from "stripe";
 import { randomUUID } from "node:crypto";
-import { CHECKOUT_VALIDITY_MINUTES, PRICE_USD_CENTS, PRODUCT_NAME } from "./config";
-import { evaluatePaidSession, type PaymentVerification } from "./payment";
+import {
+  CHECKOUT_VALIDITY_MINUTES,
+  PRICE_USD_CENTS,
+  PRODUCT_NAME,
+  SOURCE_PACK_PRODUCT_NAME,
+} from "./config";
+import {
+  evaluatePaidSession,
+  isPaymentWorkflowCompatible,
+  type PaymentVerification,
+  type PaymentWorkflow,
+} from "./payment";
 
 const paymentServiceUnavailable = (): PaymentVerification => ({
   ok: false,
@@ -56,6 +66,7 @@ function getStripe(): Stripe {
 export async function createAuditCheckoutSession(
   docHash: string,
   origin: string,
+  workflow: PaymentWorkflow = "internal",
 ): Promise<string> {
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.create({
@@ -66,13 +77,15 @@ export async function createAuditCheckoutSession(
         price_data: {
           currency: "usd",
           unit_amount: PRICE_USD_CENTS,
-          product_data: { name: PRODUCT_NAME },
+          product_data: {
+            name: workflow === "source-pack" ? SOURCE_PACK_PRODUCT_NAME : PRODUCT_NAME,
+          },
         },
       },
     ],
-    metadata: { el_doc_hash: docHash },
-    success_url: `${origin}/?cs={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${origin}/?canceled=1`,
+    metadata: { el_doc_hash: docHash, el_workflow: workflow },
+    success_url: `${origin}/?workflow=${workflow}&cs={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}/?workflow=${workflow}&canceled=1`,
   });
   if (!session.url) {
     throw new Error("Stripe did not return a Checkout URL.");
@@ -83,13 +96,13 @@ export async function createAuditCheckoutSession(
 // Server-side verification with no client-side trust. Accepts only a session
 // that is (1) real, (2) paid, (3) for the configured price, (4) created
 // within the validity window, and (5) bound to this exact document hash.
-// Then marks the payment intent consumed via Stripe metadata so the same
-// session cannot fund a second audit - Stripe itself is the only state store
-// we have, and this bounds replay to the metadata-write race (~seconds)
-// instead of the full validity window.
+// Then claims the PaymentIntent with a fixed idempotency key plus a unique
+// token before model work begins. Concurrent parameter sets conflict at
+// Stripe, so only the winning request can start an audit.
 export async function verifyAndConsumePaidSession(
   sessionId: string,
   docHash: string,
+  workflow: PaymentWorkflow = "internal",
 ): Promise<PaymentVerification> {
   let stripe: Stripe;
   try {
@@ -142,6 +155,14 @@ export async function verifyAndConsumePaidSession(
     docHash,
   );
   if (!verdict.ok) return verdict;
+  if (!isPaymentWorkflowCompatible(session.metadata?.el_workflow, workflow)) {
+    return {
+      ok: false,
+      status: 402,
+      message: "This payment belongs to a different Evidence Ledger workflow.",
+      canRetryPayment: false,
+    };
+  }
 
   const paymentIntent = pi as Stripe.PaymentIntent;
   const consumptionToken = randomUUID();

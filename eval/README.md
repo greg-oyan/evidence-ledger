@@ -1,5 +1,13 @@
 # Eval harness
 
+This directory now contains two separate eval families:
+
+- The legacy `npm run eval` harness below measures the M1/M2 same-document
+  internal-consistency audit.
+- `npm run eval:source-pack` measures M3 packets whose claims live in a primary
+  memo and whose evidence lives in separate exhibits. See
+  `eval/source-packs/README.md`.
+
 Runs the full seven-pass pipeline against a set of documents with
 hand-authored answer keys, and scores the results against the M1 quality
 gate: **zero false flags** (hard fail) and **at least 80% recall** of
