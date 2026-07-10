@@ -16,7 +16,9 @@ const NO_SELF_SUPPORT_RULE = `A claim's own source sentence, or a sentence that 
 export function extractPrompt(): string {
   return `PASS 1 - EXTRACT.
 
-List every major claim the document makes. A major claim is an assertion a reviewer would want verified before making a decision: facts, figures, benefits, forecasts, causal statements, assumptions, and recommendations. Discard boilerplate: greetings, section headers, formatting, contact details, and filler with no decision content.
+List the major claims the document makes. A major claim is an assertion a reviewer would want verified before making a decision: facts, figures, benefits, forecasts, causal statements, assumptions, and recommendations. Discard boilerplate: greetings, section headers, formatting, contact details, and filler with no decision content.
+
+Be selective: extract each distinct assertion exactly once. Do not split one sentence into multiple near-identical claims, and do not create separate claims for restatements of the same fact elsewhere in the document - pick the primary statement. A document of a few pages typically yields 10 to 18 major claims; minor supporting detail belongs in support passes, not here.
 
 For each claim provide:
 - "id": "c1", "c2", ... in document order
@@ -99,6 +101,8 @@ Task 1 - score every claim on these rubric fields, judging only from the documen
 - "decision_impact": "high" / "medium" / "low" - how much this claim being wrong would change a reviewer's decision, with "decision_impact_reason" as a one-line reason.
 - "justification": one line explaining your evidence_present and support_directness scores.
 
+Keep "decision_impact_reason" and "justification" terse - under 15 words each.
+
 Task 2 - separately, hunt for internal contradictions anywhere in the document: places where the document disagrees with itself on a fact, figure, or commitment. For each contradiction, quote BOTH passages verbatim, list the ids of the claims involved (at least one), and explain the conflict in one line. Report only genuine conflicts; an empty array is the correct answer when the document is consistent.
 
 Return JSON: {"scores": [{"id", "evidence_present", "support_directness", "quantified", "forecast_dependent", "assumptions", "decision_impact", "decision_impact_reason", "justification"}], "contradictions": [{"claim_ids": string[], "passage_a": string, "passage_b": string, "explanation": string}]}`;
@@ -119,7 +123,7 @@ ${ledgerJson}
 
 Produce:
 1. "ranked_ids": every claim id, ranked by decision impact - the claims a reviewer must resolve first at the top. Order by: high impact before medium before low; within the same impact, statuses "Contradicted" and "No support found" before "Weakly supported" before the rest.
-2. "reviewer_questions": for every claim whose status is "Contradicted", "No support found", or "Weakly supported", one question the reviewer can ask the document's author, phrased to be asked verbatim in a meeting - specific, neutral, and answerable.
+2. "reviewer_questions": for every claim whose status is "Contradicted", "No support found", or "Weakly supported", one question the reviewer can ask the document's author, phrased to be asked verbatim in a meeting - specific, neutral, answerable, and a single sentence.
 3. "fragility_summary": a short plain-English paragraph (3-5 sentences) telling the reviewer how much of the document's case rests on claims that could not be corroborated, which decision-critical claims to press on, and what would most change the picture. Use hedged language for absences (e.g. "no supporting passage was found"); never use the words "unsupported", "false", or "lie".
 
 Return JSON: {"ranked_ids": string[], "reviewer_questions": [{"id": string, "question": string}], "fragility_summary": string}`;
