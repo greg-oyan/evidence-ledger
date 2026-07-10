@@ -3,6 +3,7 @@ import { CHECKOUT_VALIDITY_MINUTES, PRICE_USD_CENTS } from "../config";
 import {
   documentHash,
   evaluatePaidSession,
+  isPaymentWorkflowCompatible,
   isValidDocumentHash,
   isWithinPaymentWindow,
   type SessionFacts,
@@ -79,7 +80,7 @@ describe("evaluatePaidSession", () => {
   it("rejects a session paid for a different document", () => {
     const v = evaluatePaidSession(freshFacts(), documentHash("some other document"), now);
     expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.message).toContain("different document");
+    if (!v.ok) expect(v.message).toContain("different audit input");
   });
 
   it("rejects replay of an already-consumed session within the window", () => {
@@ -87,6 +88,19 @@ describe("evaluatePaidSession", () => {
     const v = evaluatePaidSession(consumed, goodHash, now);
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.message).toContain("already used");
+  });
+});
+
+describe("isPaymentWorkflowCompatible", () => {
+  it("treats legacy untagged sessions as internal audits", () => {
+    expect(isPaymentWorkflowCompatible(undefined, "internal")).toBe(true);
+    expect(isPaymentWorkflowCompatible(undefined, "source-pack")).toBe(false);
+  });
+
+  it("requires the tagged workflow to match", () => {
+    expect(isPaymentWorkflowCompatible("source-pack", "source-pack")).toBe(true);
+    expect(isPaymentWorkflowCompatible("source-pack", "internal")).toBe(false);
+    expect(isPaymentWorkflowCompatible("internal", "source-pack")).toBe(false);
   });
 });
 

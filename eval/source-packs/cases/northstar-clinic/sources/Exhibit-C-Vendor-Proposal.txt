@@ -1,0 +1,6 @@
+Northstar production subscription proposal
+Version 3.2 - June 14, 2026
+
+The annual production subscription is $240,000 for two clinics and includes standard support.
+
+Security documentation included with this proposal: SOC 2 Type II report dated November 2025. No penetration-test report is included in this packet.

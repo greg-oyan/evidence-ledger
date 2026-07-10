@@ -1,0 +1,12 @@
+Northstar Regional Clinic Network
+AI Intake Pilot Investment Memo
+
+The twelve-week pilot reduced median patient intake time by 32% across the Pine Street and Harbor clinics.
+
+The training program reached 95% of clinic staff before the pilot began.
+
+The proposed production license will cost $180,000 per year.
+
+The vendor completed an independent HIPAA penetration test within the last twelve months and resolved every high-severity finding.
+
+Given these results, expanding the pilot is the most prudent path forward for the network.

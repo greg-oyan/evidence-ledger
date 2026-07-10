@@ -4,6 +4,8 @@
 import { createHash } from "node:crypto";
 import { CHECKOUT_VALIDITY_MINUTES } from "./config";
 
+export type PaymentWorkflow = "internal" | "source-pack";
+
 // SHA-256 hex of the raw document text. The client computes the same value
 // with WebCrypto before checkout; the hash (never the document) rides on the
 // Stripe session metadata and binds the payment to exactly one document.
@@ -13,6 +15,15 @@ export function documentHash(document: string): string {
 
 export function isValidDocumentHash(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+export function isPaymentWorkflowCompatible(
+  storedWorkflow: string | undefined,
+  expectedWorkflow: PaymentWorkflow,
+): boolean {
+  // Sessions created before M3 had no workflow marker and were internal
+  // consistency audits. Source-pack payments always require an explicit tag.
+  return (storedWorkflow ?? "internal") === expectedWorkflow;
 }
 
 // A paid Checkout session is only accepted shortly after its PaymentIntent
@@ -85,7 +96,7 @@ export function evaluatePaidSession(
       ok: false,
       status: 402,
       message:
-        "This payment was made for a different document. Paste exactly the document you paid to audit, or purchase a new audit.",
+        "This payment was made for different audit input. Use exactly the memo and source files from checkout, or purchase a new audit.",
       canRetryPayment: true,
     };
   }
