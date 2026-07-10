@@ -1,0 +1,377 @@
+{
+  "rubricVersion": "1.0",
+  "fragilitySummary": "Several decision-critical claims in this memo rest on passages where no supporting evidence was found or where the document's own figures conflict with one another. Most pressingly, the customer acquisition cost is stated as $1,900 in one section and under $1,200 in another, with no reconciling explanation; a reviewer should resolve this before placing weight on any unit-economics argument. The 124% net revenue retention figure, which is central to the retention narrative, has no corroborating calculation or cohort data in the document, and the claim that Meridian is the only platform to reconcile warehouse and CRM data in real time has no competitive analysis behind it. The $18 billion TAM projection attributes no analyst source. Clarity on the CAC discrepancy and the NRR methodology would most change the picture, as both figures directly anchor the investment thesis around efficient growth.",
+  "claims": [
+    {
+      "id": "c10",
+      "text": "Customer acquisition cost has held steady at $1,900 over the past year.",
+      "type": "Fact assertion",
+      "status": "Contradicted",
+      "sourceSentence": "Customer acquisition cost has held steady at $1,900 over the past year, driven by founder-led sales and customer referrals.",
+      "supportPassages": [
+        "Referrals from existing customers now open roughly a third of new pilot conversations.",
+        "we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "partial",
+        "supportDirectness": "adjacent",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": true,
+        "decisionImpact": "high",
+        "decisionImpactReason": "CAC figure directly contradicted elsewhere in same document.",
+        "justification": "Referral passage is adjacent; Financials section states a different CAC figure ($1,200)."
+      },
+      "contradiction": {
+        "passageA": "Customer acquisition cost has held steady at $1,900 over the past year, driven by founder-led sales and customer referrals.",
+        "passageB": "we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters.",
+        "explanation": "The document states CAC as $1,900 in one section and under $1,200 in another, a direct numerical conflict."
+      },
+      "reviewerQuestion": "The Business Model section states customer acquisition cost has held steady at $1,900, while the Financials section states customers are acquired for under $1,200 — can you walk us through how CAC is calculated in each case and explain the difference?"
+    },
+    {
+      "id": "c12",
+      "text": "The company acquires customers for under $1,200 each and recoups the Growth plan CAC within two quarters.",
+      "type": "Quantified benefit",
+      "status": "Contradicted",
+      "sourceSentence": "we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters.",
+      "supportPassages": [
+        "Customer acquisition cost has held steady at $1,900 over the past year, driven by founder-led sales and customer referrals.",
+        "We are raising $4 million on the strength of efficient growth: we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "partial",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": true,
+        "decisionImpact": "high",
+        "decisionImpactReason": "Sub-$1,200 CAC directly contradicts the $1,900 CAC stated elsewhere.",
+        "justification": "Passage repeats the claim verbatim but conflicts with $1,900 CAC in Business Model section."
+      },
+      "contradiction": {
+        "passageA": "Customer acquisition cost has held steady at $1,900 over the past year, driven by founder-led sales and customer referrals.",
+        "passageB": "we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters.",
+        "explanation": "The document states CAC as $1,900 in one section and under $1,200 in another, a direct numerical conflict."
+      },
+      "reviewerQuestion": "The Financials section states customers are acquired for under $1,200 each, but the Business Model section puts CAC at $1,900 — which figure reflects your actual fully-loaded customer acquisition cost, and how is it calculated?"
+    },
+    {
+      "id": "c4",
+      "text": "Meridian is the only platform that reconciles warehouse and CRM data in real time.",
+      "type": "Fact assertion",
+      "status": "No support found",
+      "sourceSentence": "We are the only platform that reconciles warehouse and CRM data in real time.",
+      "supportPassages": [],
+      "absence": true,
+      "rubric": {
+        "evidencePresent": "none",
+        "supportDirectness": "no",
+        "quantified": false,
+        "forecastDependent": false,
+        "assumptions": "absent",
+        "contradicted": false,
+        "decisionImpact": "high",
+        "decisionImpactReason": "Sole-source competitive claim with no evidence; false claim misleads reviewers.",
+        "justification": "No verified passage corroborates or tests this exclusivity claim."
+      },
+      "reviewerQuestion": "The memo states Meridian is the only platform that reconciles warehouse and CRM data in real time — what evidence or competitive analysis supports that exclusivity claim?"
+    },
+    {
+      "id": "c2",
+      "text": "The company's net revenue retention is 124%.",
+      "type": "Fact assertion",
+      "status": "Weakly supported",
+      "sourceSentence": "Our net revenue retention is 124%.",
+      "supportPassages": [
+        "Because customers embed Meridian reports into their weekly operating routines, the product becomes the system of record for how the business is discussed, and expansion into adjacent departments follows naturally."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "partial",
+        "supportDirectness": "adjacent",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": false,
+        "decisionImpact": "high",
+        "decisionImpactReason": "NRR of 124% signals strong retention; no direct data substantiates it.",
+        "justification": "Only supporting passage explains expansion mechanism, not the 124% figure itself."
+      },
+      "reviewerQuestion": "The memo states net revenue retention is 124% — can you share the underlying cohort data or calculation methodology that produces that figure?"
+    },
+    {
+      "id": "c9",
+      "text": "Industry analysts project mid-market spend on business intelligence and reporting tools to reach $18 billion by 2029.",
+      "type": "Forecast",
+      "status": "No support found",
+      "sourceSentence": "Industry analysts project mid-market spend on business intelligence and reporting tools to reach $18 billion by 2029.",
+      "supportPassages": [],
+      "absence": true,
+      "rubric": {
+        "evidencePresent": "none",
+        "supportDirectness": "no",
+        "quantified": true,
+        "forecastDependent": true,
+        "assumptions": "absent",
+        "contradicted": false,
+        "decisionImpact": "low",
+        "decisionImpactReason": "TAM forecast is background context; no sourcing or methodology provided.",
+        "justification": "No analyst source cited; claim is entirely unsubstantiated within the document."
+      },
+      "reviewerQuestion": "The memo cites an $18 billion industry analyst projection for mid-market BI and reporting spend by 2029 — which analyst firm or report is that figure drawn from, and does it isolate mid-market specifically?"
+    },
+    {
+      "id": "c1",
+      "text": "Meridian Analytics has 38 paying customers and $555,000 in annual recurring revenue.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "We have 38 paying customers, annual recurring revenue of $555,000, and a pilot-to-paid conversion rate of 71%.",
+      "supportPassages": [
+        "29 on the Growth plan at $850 per month and 9 on the Enterprise plan at $2,400 per month. That plan mix works out to $555,000 in annual recurring revenue.",
+        "We ended last year with 21 paying customers; the 17 pilot conversions signed since then brought us to 38.",
+        "Of the 24 structured pilots we ran over the last twelve months, 17 converted to paid contracts.",
+        "38 companies pay for Meridian today: 29 on the Growth plan at $850 per month and 9 on the Enterprise plan at $2,400 per month."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "stated",
+        "contradicted": false,
+        "decisionImpact": "high",
+        "decisionImpactReason": "Core traction metric; errors undermine entire investment thesis.",
+        "justification": "Multiple passages independently confirm 38 customers and $555k ARR."
+      }
+    },
+    {
+      "id": "c6",
+      "text": "29 customers are on the Growth plan at $850/month and 9 are on the Enterprise plan at $2,400/month, producing $555,000 in ARR.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "29 on the Growth plan at $850 per month and 9 on the Enterprise plan at $2,400 per month. That plan mix works out to $555,000 in annual recurring revenue.",
+      "supportPassages": [
+        "We have 38 paying customers, annual recurring revenue of $555,000, and a pilot-to-paid conversion rate of 71%.",
+        "We ended last year with 21 paying customers; the 17 pilot conversions signed since then brought us to 38."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": false,
+        "decisionImpact": "high",
+        "decisionImpactReason": "ARR math is verifiable; errors signal unreliable financials.",
+        "justification": "Plan mix and ARR figure stated consistently; customer count confirmed cross-passage."
+      }
+    },
+    {
+      "id": "c7",
+      "text": "Of 24 structured pilots run over the last twelve months, 17 converted to paid contracts, yielding a 71% conversion rate.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "Of the 24 structured pilots we ran over the last twelve months, 17 converted to paid contracts.",
+      "supportPassages": [
+        "We have 38 paying customers, annual recurring revenue of $555,000, and a pilot-to-paid conversion rate of 71%.",
+        "We ended last year with 21 paying customers; the 17 pilot conversions signed since then brought us to 38.",
+        "Pilots start as four-week engagements with a defined report catalog, which is why conversion holds up: by the end of week four the customer's own weekly reports are already running on Meridian."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "stated",
+        "contradicted": false,
+        "decisionImpact": "high",
+        "decisionImpactReason": "Conversion rate is key sales efficiency metric for the raise.",
+        "justification": "Pilot count, conversions, and resulting rate all directly stated and cross-confirmed."
+      }
+    },
+    {
+      "id": "c3",
+      "text": "Meridian is raising $4 million to expand sales and accelerate product development.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "We are raising $4 million to expand the sales team and accelerate product development.",
+      "supportPassages": [
+        "The round funds eight additional hires, five of them in sales, plus connector coverage for the three warehouse platforms most requested by prospects.",
+        "we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "stated",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "Round size and use of funds are central but not disputed by other passages.",
+        "justification": "Verified passages directly state hire count, sales focus, and product development use."
+      }
+    },
+    {
+      "id": "c13",
+      "text": "The $4 million round will fund eight additional hires, five in sales, plus connector coverage for three requested warehouse platforms.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "The round funds eight additional hires, five of them in sales, plus connector coverage for the three warehouse platforms most requested by prospects.",
+      "supportPassages": [
+        "We are raising $4 million to expand the sales team and accelerate product development."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "stated",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "Hire plan and product roadmap are concrete use-of-funds commitments.",
+        "justification": "Source sentence and supporting passage jointly confirm round size and hire breakdown."
+      }
+    },
+    {
+      "id": "c8",
+      "text": "Referrals from existing customers now open roughly a third of new pilot conversations.",
+      "type": "Fact assertion",
+      "status": "Weakly supported",
+      "sourceSentence": "Referrals from existing customers now open roughly a third of new pilot conversations.",
+      "supportPassages": [
+        "Customer acquisition cost has held steady at $1,900 over the past year, driven by founder-led sales and customer referrals."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "partial",
+        "supportDirectness": "adjacent",
+        "quantified": false,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "Referral share affects CAC sustainability narrative.",
+        "justification": "CAC passage mentions referrals but does not quantify their share of pipeline."
+      },
+      "reviewerQuestion": "The memo states referrals from existing customers open roughly a third of new pilot conversations — can you share the pipeline data that underpins that estimate for the past twelve months?"
+    },
+    {
+      "id": "c14",
+      "text": "Meridian projects crossing $2 million in ARR within 18 months of closing the round.",
+      "type": "Forecast",
+      "status": "Weakly supported",
+      "sourceSentence": "At our current trajectory we project crossing $2 million in annual recurring revenue within 18 months of closing.",
+      "supportPassages": [
+        "We are raising $4 million to expand the sales team and accelerate product development.",
+        "We recommend closing this round before the end of Q3 so we can hire ahead of the fall selling season."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "partial",
+        "supportDirectness": "adjacent",
+        "quantified": true,
+        "forecastDependent": true,
+        "assumptions": "implied",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "ARR projection drives post-money valuation expectations.",
+        "justification": "Supporting passages confirm the raise but do not establish the growth rate behind the projection."
+      },
+      "reviewerQuestion": "The memo projects crossing $2 million in ARR within 18 months of closing — can you walk us through the growth rate assumptions and hiring ramp that drive that projection?"
+    },
+    {
+      "id": "c5",
+      "text": "Meridian is SOC 2 Type II certified.",
+      "type": "Fact assertion",
+      "status": "No support found",
+      "sourceSentence": "Meridian is SOC 2 Type II certified.",
+      "supportPassages": [],
+      "absence": true,
+      "rubric": {
+        "evidencePresent": "none",
+        "supportDirectness": "no",
+        "quantified": false,
+        "forecastDependent": false,
+        "assumptions": "absent",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "Compliance certification affects enterprise customer trust and deal eligibility.",
+        "justification": "No verified passage corroborates the SOC 2 Type II certification claim."
+      },
+      "reviewerQuestion": "The memo states Meridian is SOC 2 Type II certified — can you provide the name of the auditing firm and the date of the most recent certification letter?"
+    },
+    {
+      "id": "c11",
+      "text": "In seven of the last ten competitive deals, the alternative customers seriously considered was continuing to build reports by hand rather than another vendor.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "In seven of our last ten competitive deals, the alternative the customer seriously considered was not another vendor but continuing to build reports by hand.",
+      "supportPassages": [
+        "Causing teams to abandon manual reporting, not displacing another tool, is what drives our growth.",
+        "Enterprise BI suites compete for the same budget line but lose mid-market deals on implementation cost and time. Lightweight dashboard tools are cheap but push the reconciliation work back onto the analyst."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "implied",
+        "contradicted": false,
+        "decisionImpact": "medium",
+        "decisionImpactReason": "Characterizes competitive landscape; self-reported with no external validation.",
+        "justification": "Source sentence states the claim directly; adjacent passage reinforces growth driver narrative."
+      }
+    },
+    {
+      "id": "c15",
+      "text": "The full team is nine people: five engineers, two in go-to-market, and two founders.",
+      "type": "Fact assertion",
+      "status": "Supported",
+      "sourceSentence": "The full team is nine people today: five engineers, two in go-to-market, and the two founders.",
+      "supportPassages": [
+        "Meridian was founded by two of us: a former operations director at a national distribution company and a data engineer who built internal reconciliation tooling at a logistics unicorn.",
+        "We have hired deliberately, prioritizing engineers who have owned data-quality problems in production."
+      ],
+      "absence": false,
+      "rubric": {
+        "evidencePresent": "yes",
+        "supportDirectness": "direct",
+        "quantified": true,
+        "forecastDependent": false,
+        "assumptions": "stated",
+        "contradicted": false,
+        "decisionImpact": "low",
+        "decisionImpactReason": "Team size is verifiable detail; low materiality to investment decision.",
+        "justification": "Founder backgrounds and hiring philosophy passages corroborate the nine-person breakdown."
+      }
+    }
+  ],
+  "verifierStats": {
+    "checked": 55,
+    "passed": 55,
+    "failedFirstAttempt": 0,
+    "recoveredOnRetry": 0,
+    "droppedAfterRetry": 0
+  },
+  "warnings": [],
+  "elapsedMs": 85394,
+  "usage": {
+    "inputTokens": 10438,
+    "cacheCreationTokens": 1332,
+    "cacheReadTokens": 7992,
+    "outputTokens": 4897,
+    "totalTokens": 24659,
+    "estimatedCostUsd": 0.1121616
+  }
+}

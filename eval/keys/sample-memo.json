@@ -1,0 +1,23 @@
+{
+  "description": "Worked example key for the bundled synthetic Meridian Analytics memo. Mirrors the planted structure documented in src/lib/sample.ts: corroborated traction/team/round claims, four planted no-support claims, and one CAC contradiction.",
+  "supported": [
+    { "id": "customers-38", "quote": "We have 38 paying customers" },
+    { "id": "pilot-conversion", "quote": "Of the 24 structured pilots we ran over the last twelve months, 17 converted to paid contracts" },
+    { "id": "raise-4m", "quote": "We are raising $4 million to expand the sales team" },
+    { "id": "round-use", "quote": "The round funds eight additional hires, five of them in sales" },
+    { "id": "team-nine", "quote": "The full team is nine people today" }
+  ],
+  "unsupported": [
+    { "id": "nrr-124", "quote": "Our net revenue retention is 124%" },
+    { "id": "soc2", "quote": "Meridian is SOC 2 Type II certified" },
+    { "id": "only-platform", "quote": "We are the only platform that reconciles warehouse and CRM data in real time" },
+    { "id": "market-18b", "quote": "reach $18 billion by 2029" }
+  ],
+  "contradictions": [
+    {
+      "id": "cac-conflict",
+      "quoteA": "Customer acquisition cost has held steady at $1,900",
+      "quoteB": "we acquire a customer for under $1,200 each"
+    }
+  ]
+}
