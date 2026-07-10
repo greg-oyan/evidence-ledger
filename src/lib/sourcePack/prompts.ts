@@ -66,9 +66,11 @@ ${JSON.stringify(candidatePayload)}
 Choose one advisory verdict:
 - verified: the supplied evidence directly entails the full material claim and scope
 - partial: it verifies a material portion but leaves a specific scope, population, time period, amount, or assumption unresolved
-- conflict: a supplied source directly conflicts with the claim
+- conflict: a supplied source makes a positive assertion about the same entity and attribute that is incompatible with the claim being true - both statements cannot be true at once
 - missing: the supplied candidates do not provide enough evidence
 - not_independently_verifiable: the statement is a value judgment, recommendation, or inherently subjective assertion rather than an externally testable claim
+
+Conflict requires an incompatible positive assertion. A source stating that a document, report, or record is not included, not attached, or not part of the packet does NOT conflict with a claim that the underlying event or fact occurred - that is an absence of evidence, verdict "missing". Only choose conflict when a source affirmatively asserts something that cannot be true if the claim is true.
 
 Set enough_evidence true only when another retrieval attempt is unlikely to change the advisory verdict. For missing/partial results that could improve, propose a focused expanded query, alternate terminology, and existing target filenames/source ids. Cite only exact quotes copied from candidate text.
 
