@@ -339,7 +339,7 @@ export default function Home() {
   const hasRetrySession = !!pendingSessionId;
 
   return (
-    <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10 xl:max-w-6xl">
       {/* ---------- Header ---------- */}
       <header className="mb-10 flex items-start justify-between gap-4">
         <span className="text-sm font-semibold tracking-tight text-foreground">
@@ -380,7 +380,7 @@ export default function Home() {
             Audit your document — {PRICE_DISPLAY}
           </button>
         </div>
-        <p className="mt-3 text-xs text-muted">
+        <p className="mt-3 max-w-3xl text-xs text-muted">
           The demo replays a precomputed audit of a synthetic sample memo — free, no signup. Paid
           audits run live on your document.
         </p>
@@ -408,7 +408,7 @@ export default function Home() {
       {/* ---------- Differentiator ---------- */}
       <section className="mb-12 rounded-lg border border-primary/30 bg-surface p-5">
         <h2 className="text-base font-semibold">What a chatbot critique cannot promise</h2>
-        <p className="mt-2 text-sm leading-relaxed text-foreground/90">
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-foreground/90">
           A chatbot can assert anything about your document; nothing checks it. Here, every
           quoted citation is verified character for character against your document by
           deterministic code — not by a model — and anything the verifier cannot confirm never
@@ -417,7 +417,7 @@ export default function Home() {
           <span className="text-accent">&ldquo;{ABSENCE_STATEMENT}&rdquo;</span> — after three
           independent search passes came up empty.
         </p>
-        <p className="mt-3 text-sm leading-relaxed text-muted">
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted">
           Statuses are assigned by a tested, deterministic function, never by the model:{" "}
           <span className="text-foreground/90">
             Supported · Weakly supported · No support found · Contradicted · Opinion (not
