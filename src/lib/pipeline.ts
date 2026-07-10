@@ -1,6 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import {
+  AUDIT_TOKEN_BUDGET,
+  CACHE_READ_MULTIPLIER,
+  CACHE_WRITE_MULTIPLIER,
+  CHARS_PER_TOKEN_ESTIMATE,
   INPUT_PRICE_PER_MTOK,
   MAX_TOKENS_PER_PASS,
   MODEL,
@@ -80,13 +84,31 @@ export async function runAudit(
   onProgress: ProgressCallback,
 ): Promise<LedgerReport> {
   const started = Date.now();
+
+  // Pre-flight budget check: the document rides in context on all seven
+  // passes, so a document that cannot possibly fit the budget fails before
+  // spending anything.
+  const estimatedInputTokens =
+    Math.ceil(document.length / CHARS_PER_TOKEN_ESTIMATE) * 7;
+  if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
+    throw new PipelineError(
+      `This document is too large to audit within the ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (estimated ${estimatedInputTokens.toLocaleString()} input tokens across seven passes). Please shorten the document.`,
+      0,
+    );
+  }
+
   const client = new Anthropic();
+  const cachingEnabled = process.env.DISABLE_PROMPT_CACHE !== "1";
   const usage: UsageTotals = {
     inputTokens: 0,
     outputTokens: 0,
     cacheCreationTokens: 0,
     cacheReadTokens: 0,
   };
+  const passUsage = new Map<
+    number,
+    { input: number; output: number; cacheCreation: number; cacheRead: number }
+  >();
   const stats = emptyVerifierStats();
   const warnings: string[] = [];
   const warn = (message: string) => {
@@ -97,6 +119,10 @@ export async function runAudit(
   async function callModel(instruction: string, pass: number): Promise<string> {
     let response: Anthropic.Message;
     try {
+      // The document is a stable prefix (identical system prompt + document
+      // block on every pass) with the cache breakpoint on the document, so
+      // passes 2-7 read the prefix from cache; only the per-pass instruction
+      // after the breakpoint varies.
       response = await client.messages.create({
         model: MODEL,
         max_tokens: MAX_TOKENS_PER_PASS,
@@ -108,7 +134,9 @@ export async function runAudit(
               {
                 type: "text",
                 text: `<document>\n${document}\n</document>`,
-                cache_control: { type: "ephemeral" },
+                ...(cachingEnabled
+                  ? { cache_control: { type: "ephemeral" as const } }
+                  : {}),
               },
               { type: "text", text: instruction },
             ],
@@ -123,6 +151,29 @@ export async function runAudit(
     usage.outputTokens += response.usage.output_tokens;
     usage.cacheCreationTokens += response.usage.cache_creation_input_tokens ?? 0;
     usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
+    const pu = passUsage.get(pass) ?? {
+      input: 0,
+      output: 0,
+      cacheCreation: 0,
+      cacheRead: 0,
+    };
+    pu.input += response.usage.input_tokens;
+    pu.output += response.usage.output_tokens;
+    pu.cacheCreation += response.usage.cache_creation_input_tokens ?? 0;
+    pu.cacheRead += response.usage.cache_read_input_tokens ?? 0;
+    passUsage.set(pass, pu);
+    // Hard cap: an audit that exceeds its total token budget stops cleanly.
+    const totalSoFar =
+      usage.inputTokens +
+      usage.outputTokens +
+      usage.cacheCreationTokens +
+      usage.cacheReadTokens;
+    if (totalSoFar > AUDIT_TOKEN_BUDGET) {
+      throw new PipelineError(
+        `This audit exceeded its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (used ${totalSoFar.toLocaleString()} tokens) and was stopped to control costs. Please try a shorter or simpler document.`,
+        pass,
+      );
+    }
     if (response.stop_reason === "max_tokens") {
       throw new PipelineError(
         `Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`,
@@ -569,10 +620,25 @@ export async function runAudit(
 
   const estimatedCostUsd =
     (usage.inputTokens * INPUT_PRICE_PER_MTOK +
-      usage.cacheCreationTokens * INPUT_PRICE_PER_MTOK * 1.25 +
-      usage.cacheReadTokens * INPUT_PRICE_PER_MTOK * 0.1 +
+      usage.cacheCreationTokens * INPUT_PRICE_PER_MTOK * CACHE_WRITE_MULTIPLIER +
+      usage.cacheReadTokens * INPUT_PRICE_PER_MTOK * CACHE_READ_MULTIPLIER +
       usage.outputTokens * OUTPUT_PRICE_PER_MTOK) /
     1_000_000;
+  const totalTokens =
+    usage.inputTokens +
+    usage.cacheCreationTokens +
+    usage.cacheReadTokens +
+    usage.outputTokens;
+
+  // Server-side cost telemetry (never includes document content).
+  console.log(
+    `[evidence-ledger] usage caching=${cachingEnabled} total=${totalTokens} ` +
+      `in=${usage.inputTokens} cacheWrite=${usage.cacheCreationTokens} ` +
+      `cacheRead=${usage.cacheReadTokens} out=${usage.outputTokens} ` +
+      `cost=$${estimatedCostUsd.toFixed(4)} perPass=${JSON.stringify(
+        [...passUsage.entries()].map(([p, u]) => ({ pass: p, ...u })),
+      )}`,
+  );
 
   return {
     rubricVersion: RUBRIC_VERSION,
@@ -582,9 +648,11 @@ export async function runAudit(
     warnings,
     elapsedMs: Date.now() - started,
     usage: {
-      inputTokens:
-        usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens,
+      inputTokens: usage.inputTokens,
+      cacheCreationTokens: usage.cacheCreationTokens,
+      cacheReadTokens: usage.cacheReadTokens,
       outputTokens: usage.outputTokens,
+      totalTokens,
       estimatedCostUsd,
     },
   };

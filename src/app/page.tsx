@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { MAX_DOCUMENT_CHARS } from "@/lib/config";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
+import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import { SAMPLE_DOCUMENT, SAMPLE_LABEL } from "@/lib/sample";
 import {
   ABSENCE_STATEMENT,
@@ -11,6 +12,8 @@ import {
   type LedgerClaim,
   type LedgerReport,
 } from "@/lib/schemas";
+
+const DEMO_REPORT = sampleAuditFixture as unknown as LedgerReport;
 
 const PASS_LABELS = [
   "Extract claims",
@@ -22,8 +25,13 @@ const PASS_LABELS = [
   "Report",
 ];
 
+// Replay pacing for the precomputed demo (ms per pass; ~7s total).
+const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
+
+const PENDING_DOC_KEY = "el-pending-document";
+
 type PassState = "pending" | "running" | "done";
-type Phase = "idle" | "running" | "done" | "error";
+type Phase = "idle" | "paying" | "running" | "done" | "error";
 type SortMode = "rank" | "impact-desc" | "impact-asc";
 
 const IMPACT_ORDER: Record<DecisionImpact, number> = { high: 0, medium: 1, low: 2 };
@@ -36,40 +44,147 @@ const STATUS_STYLE: Record<DerivedStatus, string> = {
   "Opinion (not scoreable)": "text-muted border-border-subtle bg-surface-raised",
 };
 
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export default function Home() {
   const [document, setDocument] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [passStates, setPassStates] = useState<PassState[]>(Array(7).fill("pending"));
   const [report, setReport] = useState<LedgerReport | null>(null);
+  const [isDemoResult, setIsDemoResult] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("rank");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
-  const [sampleLoaded, setSampleLoaded] = useState(false);
   const runningRef = useRef(false);
+  const demoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const auditSectionRef = useRef<HTMLDivElement>(null);
 
   const overLimit = document.length > MAX_DOCUMENT_CHARS;
-  const canAudit = document.trim().length > 0 && !overLimit && phase !== "running";
+  const isSample = document === SAMPLE_DOCUMENT;
+  const canAct = document.trim().length > 0 && !overLimit && phase !== "running" && phase !== "paying";
 
-  function loadSample() {
-    setDocument(SAMPLE_DOCUMENT);
-    setSampleLoaded(true);
-  }
+  // Handle returning from Stripe Checkout (?cs=...) or a canceled payment.
+  // One-time hydration from the URL and sessionStorage (external systems);
+  // the synchronous setState here is the intended way to restore that state.
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cs = params.get("cs");
+    const canceled = params.get("canceled");
+    if (!cs && !canceled) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    const stored = sessionStorage.getItem(PENDING_DOC_KEY);
+    if (canceled) {
+      if (stored) setDocument(stored);
+      setNotice("Payment canceled. Your document is still in the editor - nothing was charged beyond what Stripe shows.");
+      return;
+    }
+    if (cs) {
+      if (!stored) {
+        setError(
+          "We couldn't find your document in this browser tab (it is kept only in this tab and never stored on our servers). Paste exactly the document you paid for and click the audit button - your payment will still be honored if it matches.",
+        );
+        sessionStorage.setItem("el-pending-session", cs);
+        setPhase("error");
+        return;
+      }
+      setDocument(stored);
+      void runPaidAudit(stored, cs);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
-  async function runAudit() {
-    if (!canAudit || runningRef.current) return;
-    runningRef.current = true;
-    setPhase("running");
+  function resetRun() {
     setReport(null);
     setError(null);
+    setNotice(null);
     setExpanded(new Set());
     setSortMode("rank");
     setPassStates(Array(7).fill("pending"));
+    if (demoTimerRef.current) clearTimeout(demoTimerRef.current);
+  }
+
+  // Free demo: replays the bundled precomputed audit result through the
+  // normal UI. No network calls - the fixture ships with the page.
+  function runDemo() {
+    if (runningRef.current) return;
+    resetRun();
+    setDocument(SAMPLE_DOCUMENT);
+    setIsDemoResult(true);
+    setPhase("running");
+    auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    let pass = 0;
+    const advance = () => {
+      setPassStates((prev) => {
+        const next = [...prev];
+        if (pass > 0) next[pass - 1] = "done";
+        if (pass < 7) next[pass] = "running";
+        return next;
+      });
+      if (pass < 7) {
+        demoTimerRef.current = setTimeout(advance, DEMO_PASS_DURATIONS_MS[pass]);
+        pass += 1;
+      } else {
+        setReport(DEMO_REPORT);
+        setPhase("done");
+      }
+    };
+    advance();
+  }
+
+  // Paid flow step 1: stash the document in this tab, send only its hash to
+  // the server, and hand off to Stripe's hosted checkout page.
+  async function startCheckout() {
+    if (!canAct) return;
+    resetRun();
+    setPhase("paying");
+    try {
+      sessionStorage.setItem(PENDING_DOC_KEY, document);
+      const docHash = await sha256Hex(document);
+      const response = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ docHash, docChars: document.length }),
+      });
+      const body = (await response.json()) as { url?: string; message?: string };
+      if (!response.ok || !body.url) {
+        throw new Error(body.message ?? "We couldn't start checkout. Please try again.");
+      }
+      window.location.assign(body.url);
+    } catch (err) {
+      setPhase("error");
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Retry path for a paid session when the document had to be re-pasted.
+  async function retryPaidAudit() {
+    const cs = sessionStorage.getItem("el-pending-session");
+    if (!cs || !canAct) return;
+    await runPaidAudit(document, cs);
+  }
+
+  // Paid flow step 2 (after returning from Stripe): stream the audit.
+  async function runPaidAudit(doc: string, checkoutSessionId: string) {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    resetRun();
+    setIsDemoResult(false);
+    setPhase("running");
+    auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       const response = await fetch("/api/audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ document }),
+        body: JSON.stringify({ document: doc, checkoutSessionId }),
       });
       if (!response.body) throw new Error("No response stream.");
       const reader = response.body.getReader();
@@ -95,19 +210,26 @@ export default function Home() {
             setReport(event.report);
             setPhase("done");
             sawTerminal = true;
+            sessionStorage.removeItem(PENDING_DOC_KEY);
+            sessionStorage.removeItem("el-pending-session");
           } else if (event.type === "error") {
             setError(event.message);
             setPhase("error");
             sawTerminal = true;
+            sessionStorage.setItem("el-pending-session", checkoutSessionId);
           }
         }
       }
       if (!sawTerminal) {
-        setError("The audit stream ended without a result.");
+        setError("The audit stream ended unexpectedly. Please contact us - your payment will be honored.");
         setPhase("error");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(
+        err instanceof Error && err.message.length > 0
+          ? `We couldn't reach the audit service (${err.message}). Your document is still here - please try again.`
+          : "We couldn't reach the audit service. Your document is still here - please try again.",
+      );
       setPhase("error");
     } finally {
       runningRef.current = false;
@@ -137,17 +259,16 @@ export default function Home() {
     });
   }
 
+  const hasRetrySession =
+    typeof window !== "undefined" && !!sessionStorage.getItem("el-pending-session");
+
   return (
-    <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-10">
-      <header className="mb-8 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Evidence Ledger</h1>
-          <p className="mt-1 text-sm text-muted">
-            Paste a document. Every major claim is extracted, classified, scored against a
-            fixed rubric, and matched to verbatim supporting passages — or flagged with a
-            documented absence.
-          </p>
-        </div>
+    <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10">
+      {/* ---------- Header ---------- */}
+      <header className="mb-10 flex items-start justify-between gap-4">
+        <span className="text-sm font-semibold tracking-tight text-foreground">
+          Evidence Ledger
+        </span>
         <button
           onClick={() => setRubricOpen(true)}
           className="shrink-0 rounded border border-primary/50 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
@@ -156,33 +277,140 @@ export default function Home() {
         </button>
       </header>
 
-      <section className="rounded-lg border border-border-subtle bg-surface p-4">
-        <textarea
-          value={document}
-          onChange={(e) => {
-            setDocument(e.target.value);
-            setSampleLoaded(e.target.value === SAMPLE_DOCUMENT);
-          }}
-          placeholder="Paste the document to audit…"
-          spellCheck={false}
-          className="h-64 w-full resize-y rounded border border-border-subtle bg-background p-3 text-sm leading-relaxed outline-none placeholder:text-muted focus:border-primary"
-        />
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+      {/* ---------- Hero ---------- */}
+      <section className="mb-12">
+        <h1 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+          Before you approve it, <span className="text-primary">verify it</span>.
+        </h1>
+        <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/90">
+          Evidence Ledger is for the person who has to sign off on a document they didn&rsquo;t
+          write. Paste it, and a seven-pass audit extracts the claims a reviewer would want
+          verified, hunts the document itself for real corroboration, and returns a
+          claim-by-claim ledger — every quoted passage checked character for character by
+          deterministic code.
+        </p>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
           <button
-            onClick={runAudit}
-            disabled={!canAudit}
-            className="rounded bg-primary px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={runDemo}
+            disabled={phase === "running" || phase === "paying"}
+            className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
           >
-            {phase === "running" ? "Auditing…" : "Audit"}
+            Watch the free demo
           </button>
           <button
-            onClick={loadSample}
-            disabled={phase === "running"}
+            onClick={() => auditSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
+            className="rounded border border-accent/60 px-5 py-2.5 text-sm font-semibold text-accent hover:bg-accent/10"
+          >
+            Audit your document — {PRICE_DISPLAY}
+          </button>
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          The demo replays a precomputed audit of a synthetic sample memo — free, instant, no
+          signup. Paid audits run live on your document.
+        </p>
+      </section>
+
+      {/* ---------- How it works ---------- */}
+      <section className="mb-12 grid gap-4 sm:grid-cols-3">
+        <StepCard
+          n="1"
+          title="Paste"
+          body={`Up to ${MAX_DOCUMENT_CHARS.toLocaleString()} characters. Processed in memory, never stored.`}
+        />
+        <StepCard
+          n="2"
+          title="Seven-pass audit"
+          body="Claims are extracted and classified, hunted for supporting passages in three independent searches, judged against a fixed rubric (v1.0), and checked for internal contradictions."
+        />
+        <StepCard
+          n="3"
+          title="Evidence ledger"
+          body={`Every flag points to verbatim, machine-verified quotes — or to a documented absence: “${ABSENCE_STATEMENT}”`}
+        />
+      </section>
+
+      {/* ---------- Differentiator ---------- */}
+      <section className="mb-12 rounded-lg border border-primary/30 bg-surface p-5">
+        <h2 className="text-base font-semibold">What a chatbot critique cannot promise</h2>
+        <p className="mt-2 text-sm leading-relaxed text-foreground/90">
+          A chatbot can assert anything about your document; nothing checks it. Here, every
+          quoted citation is verified character for character against your document by
+          deterministic code — not by a model — and anything the verifier cannot confirm never
+          renders. The ledger also never calls a claim &ldquo;false&rdquo;: a claim without
+          backing is reported as exactly what we know —{" "}
+          <span className="text-accent">&ldquo;{ABSENCE_STATEMENT}&rdquo;</span> — after three
+          independent search passes came up empty.
+        </p>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          Statuses are assigned by a tested, deterministic function, never by the model:{" "}
+          <span className="text-foreground/90">
+            Supported · Weakly supported · No support found · Contradicted · Opinion (not
+            scoreable)
+          </span>
+          . The full scoring rubric is public —{" "}
+          <button onClick={() => setRubricOpen(true)} className="text-primary underline">
+            Rubric v1.0
+          </button>
+          .
+        </p>
+      </section>
+
+      {/* ---------- Tool ---------- */}
+      <section
+        ref={auditSectionRef}
+        className="scroll-mt-6 rounded-lg border border-border-subtle bg-surface p-4"
+      >
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-base font-semibold">Audit a document</h2>
+          <span className="text-xs text-muted">
+            One-time {PRICE_DISPLAY} per audit · no account · document never stored
+          </span>
+        </div>
+        <textarea
+          value={document}
+          onChange={(e) => setDocument(e.target.value)}
+          placeholder="Paste the document to audit…"
+          spellCheck={false}
+          className="h-56 w-full resize-y rounded border border-border-subtle bg-background p-3 text-sm leading-relaxed outline-none placeholder:text-muted focus:border-primary"
+        />
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          {isSample ? (
+            <button
+              onClick={runDemo}
+              disabled={phase === "running" || phase === "paying"}
+              className="rounded bg-primary px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
+            >
+              Run free demo replay
+            </button>
+          ) : (
+            <button
+              onClick={startCheckout}
+              disabled={!canAct}
+              className="rounded bg-accent px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {phase === "paying" ? "Opening checkout…" : `Audit — ${PRICE_DISPLAY}`}
+            </button>
+          )}
+          {hasRetrySession && !isSample && (
+            <button
+              onClick={retryPaidAudit}
+              disabled={!canAct}
+              className="rounded border border-primary/60 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-40"
+            >
+              Run audit with my existing payment
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setDocument(SAMPLE_DOCUMENT);
+              setNotice(null);
+            }}
+            disabled={phase === "running" || phase === "paying"}
             className="rounded border border-border-subtle px-4 py-2 text-sm text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
           >
             Load Sample Document
           </button>
-          {sampleLoaded && (
+          {isSample && (
             <span className="rounded-full border border-accent/50 px-2.5 py-0.5 text-xs text-accent">
               {SAMPLE_LABEL}
             </span>
@@ -190,14 +418,30 @@ export default function Home() {
           <span
             className={`ml-auto text-xs tabular-nums ${overLimit ? "font-semibold text-accent" : "text-muted"}`}
           >
-            {document.length.toLocaleString()} / {MAX_DOCUMENT_CHARS.toLocaleString()} characters
+            {document.length.toLocaleString()} / {MAX_DOCUMENT_CHARS.toLocaleString()}
           </span>
         </div>
+        {isSample && (
+          <p className="mt-2 text-xs text-muted">
+            This is the bundled synthetic sample. Its audit is precomputed and replays for free
+            — payment is only for your own documents.
+          </p>
+        )}
+        {overLimit && (
+          <p className="mt-2 text-sm text-accent">
+            This document is over the {MAX_DOCUMENT_CHARS.toLocaleString()}-character limit.
+            Trim it down and the audit button will re-enable.
+          </p>
+        )}
+        {notice && <p className="mt-2 text-sm text-primary">{notice}</p>}
       </section>
 
+      {/* ---------- Progress ---------- */}
       {phase === "running" && (
         <section className="mt-6 rounded-lg border border-border-subtle bg-surface p-4">
-          <h2 className="text-sm font-semibold">Running audit</h2>
+          <h2 className="text-sm font-semibold">
+            {isDemoResult ? "Replaying precomputed audit" : "Running audit"}
+          </h2>
           <ol className="mt-3 space-y-1.5">
             {PASS_LABELS.map((label, i) => (
               <li key={label} className="flex items-center gap-2 text-sm">
@@ -222,36 +466,45 @@ export default function Home() {
         </section>
       )}
 
+      {/* ---------- Error ---------- */}
       {phase === "error" && error && (
         <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
-          <h2 className="font-semibold text-accent">Audit failed</h2>
-          <p className="mt-1">{error}</p>
+          <h2 className="font-semibold text-accent">Something needs your attention</h2>
+          <p className="mt-1 leading-relaxed">{error}</p>
         </section>
       )}
 
+      {/* ---------- Results ---------- */}
       {phase === "done" && report && (
         <>
+          {isDemoResult && (
+            <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+              <span className="font-semibold text-accent">Precomputed demonstration.</span>{" "}
+              This is the stored result of a real audit of the synthetic sample memo, replayed
+              without calling the model. A paid audit runs the full pipeline live on your
+              document.
+            </section>
+          )}
           <section className="mt-6 rounded-lg border border-primary/40 bg-surface p-4">
             <h2 className="text-sm font-semibold text-primary">Decision risk summary</h2>
             <p className="mt-2 text-sm leading-relaxed">{report.fragilitySummary}</p>
             <p className="mt-3 text-xs text-muted">
-              {report.claims.length} claims · audit completed in{" "}
-              {(report.elapsedMs / 1000).toFixed(1)}s · citations verified{" "}
+              {report.claims.length} claims · audit ran in {(report.elapsedMs / 1000).toFixed(1)}s
+              {isDemoResult ? " (original run)" : ""} · citations verified{" "}
               {report.verifierStats.passed}/{report.verifierStats.checked} · Rubric v
               {report.rubricVersion}
             </p>
           </section>
 
           <section className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border-subtle text-xs uppercase tracking-wide text-muted">
                   <th className="px-4 py-3 font-medium">Claim</th>
                   <th className="px-4 py-3 font-medium">Type</th>
                   <th className="px-4 py-3 font-medium">
                     <button onClick={cycleSort} className="uppercase tracking-wide hover:text-primary">
-                      Impact{" "}
-                      {sortMode === "rank" ? "⇅" : sortMode === "impact-desc" ? "↓" : "↑"}
+                      Impact {sortMode === "rank" ? "⇅" : sortMode === "impact-desc" ? "↓" : "↑"}
                     </button>
                   </th>
                   <th className="px-4 py-3 font-medium">Status</th>
@@ -274,11 +527,29 @@ export default function Home() {
 
       {rubricOpen && <RubricModal onClose={() => setRubricOpen(false)} />}
 
-      <footer className="mt-10 text-center text-xs text-muted">
-        Stateless: documents and results are never stored. Every quoted passage passed a
-        deterministic exact-match check against your document.
+      {/* ---------- Footer ---------- */}
+      <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
+        <p>Documents are processed in memory and never stored.</p>
+        <p>
+          Contact:{" "}
+          <a href="mailto:contact@example.com" className="text-primary hover:underline">
+            contact@example.com
+          </a>
+        </p>
       </footer>
     </main>
+  );
+}
+
+function StepCard({ n, title, body }: { n: string; title: string; body: string }) {
+  return (
+    <div className="rounded-lg border border-border-subtle bg-surface p-4">
+      <div className="flex items-baseline gap-2">
+        <span className="text-lg font-semibold text-primary">{n}</span>
+        <h3 className="text-sm font-semibold">{title}</h3>
+      </div>
+      <p className="mt-2 text-sm leading-relaxed text-muted">{body}</p>
+    </div>
   );
 }
 
@@ -313,7 +584,7 @@ function ClaimRow({
       </tr>
       {expanded && (
         <tr className="border-b border-border-subtle bg-background/60 last:border-b-0">
-          <td colSpan={4} className="px-6 py-4">
+          <td colSpan={4} className="px-4 py-4 sm:px-6">
             <div className="grid gap-4 text-sm md:grid-cols-2">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">

@@ -150,8 +150,11 @@ export interface LedgerClaim {
 }
 
 export interface AuditUsage {
-  inputTokens: number;
+  inputTokens: number; // uncached input tokens, billed at the base rate
+  cacheCreationTokens: number; // billed at 1.25x base
+  cacheReadTokens: number; // billed at 0.1x base
   outputTokens: number;
+  totalTokens: number; // sum of all four buckets; compared against the budget
   estimatedCostUsd: number;
 }
 
