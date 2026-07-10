@@ -26,6 +26,9 @@ and PLAN.md conflict, PLAN.md wins.
   passes," never "unsupported" or "false."
 - All sample/demo content must be clearly labeled synthetic in the UI and
   listed in the PR description for review.
+- Changes to external accounts (Vercel settings, GitHub settings, Stripe,
+  billing) require asking Gregory first, even when told to work
+  autonomously. Repo code changes remain autonomous.
 
 ## PR description requirements
 
