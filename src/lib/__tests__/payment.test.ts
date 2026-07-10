@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { CHECKOUT_VALIDITY_MINUTES } from "../config";
+import { CHECKOUT_VALIDITY_MINUTES, PRICE_USD_CENTS } from "../config";
 import {
   documentHash,
+  evaluatePaidSession,
   isValidDocumentHash,
   isWithinCheckoutWindow,
+  type SessionFacts,
 } from "../payment";
 
 describe("documentHash", () => {
@@ -29,6 +31,61 @@ describe("isValidDocumentHash", () => {
     expect(isValidDocumentHash("Z".repeat(64))).toBe(false);
     expect(isValidDocumentHash(42)).toBe(false);
     expect(isValidDocumentHash(null)).toBe(false);
+  });
+});
+
+describe("evaluatePaidSession", () => {
+  const now = Date.now();
+  const goodHash = documentHash("my document");
+  const freshFacts = (overrides: Partial<SessionFacts> = {}): SessionFacts => ({
+    paymentStatus: "paid",
+    amountTotal: PRICE_USD_CENTS,
+    currency: "usd",
+    createdEpochSeconds: Math.floor(now / 1000) - 60,
+    docHashInMetadata: goodHash,
+    consumedAt: undefined,
+    expectedAmountCents: PRICE_USD_CENTS,
+    validityMinutes: CHECKOUT_VALIDITY_MINUTES,
+    ...overrides,
+  });
+
+  it("accepts a paid, recent, unconsumed session bound to this document", () => {
+    expect(evaluatePaidSession(freshFacts(), goodHash, now)).toEqual({ ok: true });
+  });
+
+  it("rejects an unpaid session", () => {
+    const v = evaluatePaidSession(freshFacts({ paymentStatus: "unpaid" }), goodHash, now);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.message).toContain("hasn't completed");
+  });
+
+  it("rejects a session with the wrong amount or currency", () => {
+    const wrongAmount = evaluatePaidSession(freshFacts({ amountTotal: 100 }), goodHash, now);
+    expect(wrongAmount.ok).toBe(false);
+    const wrongCurrency = evaluatePaidSession(freshFacts({ currency: "eur" }), goodHash, now);
+    expect(wrongCurrency.ok).toBe(false);
+  });
+
+  it("rejects a session created outside the validity window", () => {
+    const stale = freshFacts({
+      createdEpochSeconds: Math.floor(now / 1000) - (CHECKOUT_VALIDITY_MINUTES + 1) * 60,
+    });
+    const v = evaluatePaidSession(stale, goodHash, now);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.message).toContain("expired");
+  });
+
+  it("rejects a session paid for a different document", () => {
+    const v = evaluatePaidSession(freshFacts(), documentHash("some other document"), now);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.message).toContain("different document");
+  });
+
+  it("rejects replay of an already-consumed session within the window", () => {
+    const consumed = freshFacts({ consumedAt: new Date(now - 30_000).toISOString() });
+    const v = evaluatePaidSession(consumed, goodHash, now);
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.message).toContain("already used");
   });
 });
 

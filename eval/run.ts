@@ -160,7 +160,9 @@ async function main(): Promise<void> {
       hadError = true;
       continue;
     }
-    const key = KeySchema.parse(JSON.parse(readFileSync(keyPath, "utf8")));
+    // Tolerate a UTF-8 BOM - Windows editors commonly add one to JSON files.
+    const keyRaw = readFileSync(keyPath, "utf8").replace(/^﻿/, "");
+    const key = KeySchema.parse(JSON.parse(keyRaw));
     const document = readFileSync(join(docsDir, file), "utf8");
     try {
       results.push(await evalDocument(name, document, key));

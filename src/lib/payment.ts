@@ -28,3 +28,62 @@ export function isWithinCheckoutWindow(
 export type PaymentVerification =
   | { ok: true }
   | { ok: false; status: number; message: string };
+
+// Everything the verification decision needs, extracted from the Stripe
+// session so the decision itself is a pure function (unit-tested across all
+// rejection branches; stripeServer.ts supplies the live facts).
+export interface SessionFacts {
+  paymentStatus: string;
+  amountTotal: number | null;
+  currency: string | null;
+  createdEpochSeconds: number;
+  docHashInMetadata: string | undefined;
+  consumedAt: string | undefined;
+  expectedAmountCents: number;
+  validityMinutes: number;
+}
+
+export function evaluatePaidSession(
+  facts: SessionFacts,
+  expectedDocHash: string,
+  nowMs: number = Date.now(),
+): PaymentVerification {
+  if (facts.paymentStatus !== "paid") {
+    return {
+      ok: false,
+      status: 402,
+      message: "This payment hasn't completed. Please finish checkout, then try again.",
+    };
+  }
+  if (facts.amountTotal !== facts.expectedAmountCents || facts.currency !== "usd") {
+    return {
+      ok: false,
+      status: 402,
+      message: "This payment doesn't match the audit price.",
+    };
+  }
+  if (!isWithinCheckoutWindow(facts.createdEpochSeconds, nowMs)) {
+    return {
+      ok: false,
+      status: 402,
+      message: `This payment session has expired (audits must start within ${facts.validityMinutes} minutes of payment). Please contact us for a refund or a fresh session.`,
+    };
+  }
+  if (facts.docHashInMetadata !== expectedDocHash) {
+    return {
+      ok: false,
+      status: 402,
+      message:
+        "This payment was made for a different document. Paste exactly the document you paid to audit, or purchase a new audit.",
+    };
+  }
+  if (facts.consumedAt) {
+    return {
+      ok: false,
+      status: 402,
+      message:
+        "This payment was already used for an audit. Each $10 payment covers one audit run.",
+    };
+  }
+  return { ok: true };
+}

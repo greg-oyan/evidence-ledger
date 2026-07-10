@@ -4,10 +4,7 @@
 
 import Stripe from "stripe";
 import { CHECKOUT_VALIDITY_MINUTES, PRICE_USD_CENTS, PRODUCT_NAME } from "./config";
-import {
-  isWithinCheckoutWindow,
-  type PaymentVerification,
-} from "./payment";
+import { evaluatePaidSession, type PaymentVerification } from "./payment";
 
 function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -71,54 +68,36 @@ export async function verifyAndConsumePaidSession(
     };
   }
 
-  if (session.payment_status !== "paid") {
-    return {
-      ok: false,
-      status: 402,
-      message: "This payment hasn't completed. Please finish checkout, then try again.",
-    };
-  }
-  if (session.amount_total !== PRICE_USD_CENTS || session.currency !== "usd") {
-    return {
-      ok: false,
-      status: 402,
-      message: "This payment doesn't match the audit price.",
-    };
-  }
-  if (!isWithinCheckoutWindow(session.created)) {
-    return {
-      ok: false,
-      status: 402,
-      message: `This payment session has expired (audits must start within ${CHECKOUT_VALIDITY_MINUTES} minutes of payment). Please contact us for a refund or a fresh session.`,
-    };
-  }
-  if (session.metadata?.el_doc_hash !== docHash) {
-    return {
-      ok: false,
-      status: 402,
-      message:
-        "This payment was made for a different document. Paste exactly the document you paid to audit, or purchase a new audit.",
-    };
-  }
-
   const pi = session.payment_intent;
-  if (!pi || typeof pi === "string") {
+  if (session.payment_status === "paid" && (!pi || typeof pi === "string")) {
     return {
       ok: false,
       status: 402,
       message: "We couldn't verify this payment. Please contact us.",
     };
   }
-  if (pi.metadata?.el_consumed_at) {
-    return {
-      ok: false,
-      status: 402,
-      message:
-        "This payment was already used for an audit. Each $10 payment covers one audit run.",
-    };
-  }
-  await stripe.paymentIntents.update(pi.id, {
-    metadata: { ...pi.metadata, el_consumed_at: new Date().toISOString() },
+
+  const verdict = evaluatePaidSession(
+    {
+      paymentStatus: session.payment_status,
+      amountTotal: session.amount_total,
+      currency: session.currency,
+      createdEpochSeconds: session.created,
+      docHashInMetadata: session.metadata?.el_doc_hash,
+      consumedAt:
+        pi && typeof pi !== "string" ? pi.metadata?.el_consumed_at : undefined,
+      expectedAmountCents: PRICE_USD_CENTS,
+      validityMinutes: CHECKOUT_VALIDITY_MINUTES,
+    },
+    docHash,
+  );
+  if (!verdict.ok) return verdict;
+
+  await stripe.paymentIntents.update((pi as Stripe.PaymentIntent).id, {
+    metadata: {
+      ...(pi as Stripe.PaymentIntent).metadata,
+      el_consumed_at: new Date().toISOString(),
+    },
   });
   return { ok: true };
 }
