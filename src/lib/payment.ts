@@ -15,19 +15,27 @@ export function isValidDocumentHash(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 }
 
-// A paid Checkout session is only accepted within CHECKOUT_VALIDITY_MINUTES
-// of its creation. Stripe reports `created` in epoch seconds.
-export function isWithinCheckoutWindow(
-  createdEpochSeconds: number,
+// A paid Checkout session is only accepted shortly after its PaymentIntent
+// was created. Stripe creates a payment-mode Checkout PaymentIntent when the
+// session is confirmed, so this measures from payment confirmation rather
+// than from the potentially much earlier Checkout-session creation time.
+export function isWithinPaymentWindow(
+  paymentCreatedEpochSeconds: number,
+  validityMinutes: number = CHECKOUT_VALIDITY_MINUTES,
   nowMs: number = Date.now(),
 ): boolean {
-  const ageMs = nowMs - createdEpochSeconds * 1000;
-  return ageMs >= 0 && ageMs <= CHECKOUT_VALIDITY_MINUTES * 60_000;
+  const ageMs = nowMs - paymentCreatedEpochSeconds * 1000;
+  return ageMs >= 0 && ageMs <= validityMinutes * 60_000;
 }
 
 export type PaymentVerification =
   | { ok: true }
-  | { ok: false; status: number; message: string };
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      canRetryPayment: boolean;
+    };
 
 // Everything the verification decision needs, extracted from the Stripe
 // session so the decision itself is a pure function (unit-tested across all
@@ -36,7 +44,7 @@ export interface SessionFacts {
   paymentStatus: string;
   amountTotal: number | null;
   currency: string | null;
-  createdEpochSeconds: number;
+  paymentCreatedEpochSeconds: number;
   docHashInMetadata: string | undefined;
   consumedAt: string | undefined;
   expectedAmountCents: number;
@@ -53,6 +61,7 @@ export function evaluatePaidSession(
       ok: false,
       status: 402,
       message: "This payment hasn't completed. Please finish checkout, then try again.",
+      canRetryPayment: true,
     };
   }
   if (facts.amountTotal !== facts.expectedAmountCents || facts.currency !== "usd") {
@@ -60,13 +69,15 @@ export function evaluatePaidSession(
       ok: false,
       status: 402,
       message: "This payment doesn't match the audit price.",
+      canRetryPayment: false,
     };
   }
-  if (!isWithinCheckoutWindow(facts.createdEpochSeconds, nowMs)) {
+  if (!isWithinPaymentWindow(facts.paymentCreatedEpochSeconds, facts.validityMinutes, nowMs)) {
     return {
       ok: false,
       status: 402,
       message: `This payment session has expired (audits must start within ${facts.validityMinutes} minutes of payment). Please contact us for a refund or a fresh session.`,
+      canRetryPayment: false,
     };
   }
   if (facts.docHashInMetadata !== expectedDocHash) {
@@ -75,6 +86,7 @@ export function evaluatePaidSession(
       status: 402,
       message:
         "This payment was made for a different document. Paste exactly the document you paid to audit, or purchase a new audit.",
+      canRetryPayment: true,
     };
   }
   if (facts.consumedAt) {
@@ -83,6 +95,7 @@ export function evaluatePaidSession(
       status: 402,
       message:
         "This payment was already used for an audit. Each $10 payment covers one audit run.",
+      canRetryPayment: false,
     };
   }
   return { ok: true };

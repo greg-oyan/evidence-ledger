@@ -3,11 +3,6 @@
 // Paid audits run on this model. Pinned; M1 production ran this exact string.
 export const MODEL = "claude-sonnet-4-6";
 
-// Reserved for future free-tier features that call the API. The M2 free tier
-// is a precomputed replay and never calls the API, so this is defined but
-// intentionally unused at runtime.
-export const FREE_MODEL = "claude-haiku-4-5";
-
 // Pricing for cost estimation only (USD per million tokens, claude-sonnet-4-6).
 export const INPUT_PRICE_PER_MTOK = 3.0;
 export const OUTPUT_PRICE_PER_MTOK = 15.0;

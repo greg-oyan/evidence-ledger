@@ -178,4 +178,4 @@ export interface LedgerReport {
 export type AuditEvent =
   | { type: "pass"; pass: number; name: string; state: "start" | "done" }
   | { type: "result"; report: LedgerReport }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; canRetryPayment?: boolean };

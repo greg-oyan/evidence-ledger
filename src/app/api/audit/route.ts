@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { MAX_DOCUMENT_CHARS } from "@/lib/config";
 import { documentHash } from "@/lib/payment";
-import { PipelineError, runAudit } from "@/lib/pipeline";
+import { assertAuditPreflight, PipelineError, runAudit } from "@/lib/pipeline";
 import type { AuditEvent } from "@/lib/schemas";
 import { verifyAndConsumePaidSession } from "@/lib/stripeServer";
 
@@ -16,8 +16,6 @@ export const maxDuration = 300;
 // Payment gate: every audit requires a paid, recent, unconsumed Stripe
 // Checkout session bound to this exact document's hash. The free demo never
 // calls this endpoint (it replays a bundled fixture client-side).
-// ALLOW_UNPAID_AUDITS=1 bypasses the gate for local development only; it is
-// never set in Vercel.
 export async function POST(request: NextRequest) {
   let document: string;
   let checkoutSessionId: unknown;
@@ -49,20 +47,42 @@ export async function POST(request: NextRequest) {
     return jsonError("The audit service isn't configured on this server yet.", 500);
   }
 
-  if (process.env.ALLOW_UNPAID_AUDITS !== "1") {
-    if (typeof checkoutSessionId !== "string" || checkoutSessionId.length === 0) {
-      return jsonError(
-        "Payment is required before an audit can run. Please complete checkout first.",
-        402,
-      );
-    }
+  try {
+    assertAuditPreflight(document);
+  } catch (error) {
+    const message =
+      error instanceof PipelineError
+        ? `${error.message} No audit was started and this payment was not consumed.`
+        : "This document could not be checked against the audit budget.";
+    return jsonError(message, 400, false);
+  }
+
+  if (typeof checkoutSessionId !== "string" || checkoutSessionId.length === 0) {
+    return jsonError(
+      "Payment is required before an audit can run. Please complete checkout first.",
+      402,
+      false,
+    );
+  }
+  try {
     const verification = await verifyAndConsumePaidSession(
       checkoutSessionId,
       documentHash(document),
     );
     if (!verification.ok) {
-      return jsonError(verification.message, verification.status);
+      return jsonError(
+        verification.message,
+        verification.status,
+        verification.canRetryPayment,
+      );
     }
+  } catch {
+    console.error("[evidence-ledger] unexpected payment verification failure.");
+    return jsonError(
+      "We couldn't verify your payment right now. Please try again; do not purchase a second audit.",
+      503,
+      true,
+    );
   }
 
   const encoder = new TextEncoder();
@@ -77,16 +97,13 @@ export async function POST(request: NextRequest) {
         );
         send({ type: "result", report });
       } catch (err) {
+        const pass = err instanceof PipelineError ? err.pass : 0;
+        const where = pass > 0 ? ` during pass ${pass}` : "";
         const message =
-          err instanceof PipelineError
-            ? err.pass > 0
-              ? `The audit stopped during pass ${err.pass}. ${err.message}`
-              : err.message
-            : "Something went wrong while running the audit. You were charged for this run - please contact us and we'll make it right.";
-        console.error(
-          `[evidence-ledger] audit failed: ${err instanceof Error ? err.message : err}`,
-        );
-        send({ type: "error", message });
+          `The audit stopped${where} before a report was completed. ` +
+          "Your payment was recorded; please do not pay again. Keep your Stripe receipt and contact the site operator so the failed run can be resolved.";
+        console.error(`[evidence-ledger] audit failed type=${err instanceof Error ? err.name : "unknown"} pass=${pass}.`);
+        send({ type: "error", message, canRetryPayment: false });
       } finally {
         controller.close();
       }
@@ -101,8 +118,8 @@ export async function POST(request: NextRequest) {
   });
 }
 
-function jsonError(message: string, status: number): Response {
-  const event: AuditEvent = { type: "error", message };
+function jsonError(message: string, status: number, canRetryPayment?: boolean): Response {
+  const event: AuditEvent = { type: "error", message, canRetryPayment };
   return new Response(JSON.stringify(event) + "\n", {
     status,
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },

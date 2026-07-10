@@ -1,10 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import {
+  estimateAuditInputTokens,
+  maxOutputTokensWithinBudget,
+} from "./budget";
+import {
   AUDIT_TOKEN_BUDGET,
   CACHE_READ_MULTIPLIER,
   CACHE_WRITE_MULTIPLIER,
-  CHARS_PER_TOKEN_ESTIMATE,
   INPUT_PRICE_PER_MTOK,
   MAX_TOKENS_PER_PASS,
   MODEL,
@@ -79,23 +82,25 @@ const SEVERITY_ORDER: Record<DerivedStatus, number> = {
   "Opinion (not scoreable)": 4,
 };
 
-export async function runAudit(
-  document: string,
-  onProgress: ProgressCallback,
-): Promise<LedgerReport> {
-  const started = Date.now();
-
-  // Pre-flight budget check: the document rides in context on all seven
-  // passes, so a document that cannot possibly fit the budget fails before
-  // spending anything.
-  const estimatedInputTokens =
-    Math.ceil(document.length / CHARS_PER_TOKEN_ESTIMATE) * 7;
+export function assertAuditPreflight(document: string): void {
+  const estimatedInputTokens = estimateAuditInputTokens(document.length);
   if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
     throw new PipelineError(
       `This document is too large to audit within the ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (estimated ${estimatedInputTokens.toLocaleString()} input tokens across seven passes). Please shorten the document.`,
       0,
     );
   }
+}
+
+export async function runAudit(
+  document: string,
+  onProgress: ProgressCallback,
+): Promise<LedgerReport> {
+  const started = Date.now();
+
+  // The route also runs this before consuming a payment. Keep the check here
+  // for direct callers such as the eval and fixture tools.
+  assertAuditPreflight(document);
 
   const client = new Anthropic();
   const cachingEnabled = process.env.DISABLE_PROMPT_CACHE !== "1";
@@ -116,36 +121,69 @@ export async function runAudit(
     console.warn(`[evidence-ledger] ${message}`);
   };
 
+  const usedTokens = (): number =>
+    usage.inputTokens +
+    usage.outputTokens +
+    usage.cacheCreationTokens +
+    usage.cacheReadTokens;
+
   async function callModel(instruction: string, pass: number): Promise<string> {
+    // The document is a stable prefix (identical system prompt + document
+    // block on every pass) with the cache breakpoint on the document, so
+    // passes 2-7 read the prefix from cache; only the per-pass instruction
+    // after the breakpoint varies.
+    const messages: Anthropic.MessageParam[] = [
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `<document>\n${document}\n</document>`,
+            ...(cachingEnabled
+              ? { cache_control: { type: "ephemeral" as const } }
+              : {}),
+          },
+          { type: "text", text: instruction },
+        ],
+      },
+    ];
+
+    let countedInputTokens: number;
+    try {
+      const count = await client.messages.countTokens({
+        model: MODEL,
+        system: SYSTEM_PROMPT,
+        messages,
+      });
+      countedInputTokens = count.input_tokens;
+    } catch {
+      throw new PipelineError(
+        "The model service could not validate this pass against the audit token budget.",
+        pass,
+      );
+    }
+
+    const maxTokens = maxOutputTokensWithinBudget({
+      tokensUsed: usedTokens(),
+      countedInputTokens,
+    });
+    if (maxTokens < 1) {
+      throw new PipelineError(
+        `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget before pass ${pass} could start. No additional model call was made.`,
+        pass,
+      );
+    }
+
     let response: Anthropic.Message;
     try {
-      // The document is a stable prefix (identical system prompt + document
-      // block on every pass) with the cache breakpoint on the document, so
-      // passes 2-7 read the prefix from cache; only the per-pass instruction
-      // after the breakpoint varies.
       response = await client.messages.create({
         model: MODEL,
-        max_tokens: MAX_TOKENS_PER_PASS,
+        max_tokens: maxTokens,
         system: SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `<document>\n${document}\n</document>`,
-                ...(cachingEnabled
-                  ? { cache_control: { type: "ephemeral" as const } }
-                  : {}),
-              },
-              { type: "text", text: instruction },
-            ],
-          },
-        ],
+        messages,
       });
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new PipelineError(`Model call failed: ${detail}`, pass);
+    } catch {
+      throw new PipelineError("The model service did not complete this pass.", pass);
     }
     usage.inputTokens += response.usage.input_tokens;
     usage.outputTokens += response.usage.output_tokens;
@@ -163,20 +201,18 @@ export async function runAudit(
     pu.cacheRead += response.usage.cache_read_input_tokens ?? 0;
     passUsage.set(pass, pu);
     // Hard cap: an audit that exceeds its total token budget stops cleanly.
-    const totalSoFar =
-      usage.inputTokens +
-      usage.outputTokens +
-      usage.cacheCreationTokens +
-      usage.cacheReadTokens;
+    const totalSoFar = usedTokens();
     if (totalSoFar > AUDIT_TOKEN_BUDGET) {
       throw new PipelineError(
-        `This audit exceeded its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (used ${totalSoFar.toLocaleString()} tokens) and was stopped to control costs. Please try a shorter or simpler document.`,
+        `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget and was stopped to control costs.`,
         pass,
       );
     }
     if (response.stop_reason === "max_tokens") {
       throw new PipelineError(
-        `Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`,
+        maxTokens < MAX_TOKENS_PER_PASS
+          ? `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget during pass ${pass}.`
+          : `Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`,
         pass,
       );
     }

@@ -29,6 +29,7 @@ const PASS_LABELS = [
 const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
 
 const PENDING_DOC_KEY = "el-pending-document";
+const PENDING_SESSION_KEY = "el-pending-session";
 
 type PassState = "pending" | "running" | "done";
 type Phase = "idle" | "paying" | "running" | "done" | "error";
@@ -51,6 +52,32 @@ async function sha256Hex(text: string): Promise<string> {
     .join("");
 }
 
+function readSessionValue(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storeSessionValue(key: string, value: string): boolean {
+  try {
+    sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeSessionValue(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Storage can be blocked by browser policy. React state still recovers the
+    // current tab, and no server-side document storage is introduced.
+  }
+}
+
 export default function Home() {
   const [document, setDocument] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -59,6 +86,7 @@ export default function Home() {
   const [isDemoResult, setIsDemoResult] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("rank");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
@@ -75,29 +103,47 @@ export default function Home() {
   // the synchronous setState here is the intended way to restore that state.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
+    const restorePendingState = () => {
+      const storedDocument = readSessionValue(PENDING_DOC_KEY);
+      const storedSession = readSessionValue(PENDING_SESSION_KEY);
+      if (storedDocument) setDocument(storedDocument);
+      setPendingSessionId(storedSession);
+      setPhase((current) => (current === "paying" ? "idle" : current));
+    };
+
+    // Browser Back from Stripe can restore the page from BFCache with the
+    // pre-redirect "paying" state. Rehydrate storage and re-enable actions.
+    window.addEventListener("pageshow", restorePendingState);
+
     const params = new URLSearchParams(window.location.search);
     const cs = params.get("cs");
     const canceled = params.get("canceled");
-    if (!cs && !canceled) return;
+    if (!cs && !canceled) {
+      restorePendingState();
+      return () => window.removeEventListener("pageshow", restorePendingState);
+    }
     window.history.replaceState(null, "", window.location.pathname);
-    const stored = sessionStorage.getItem(PENDING_DOC_KEY);
+    const stored = readSessionValue(PENDING_DOC_KEY);
     if (canceled) {
       if (stored) setDocument(stored);
+      setPhase("idle");
       setNotice("Payment canceled. Your document is still in the editor - nothing was charged beyond what Stripe shows.");
-      return;
+      return () => window.removeEventListener("pageshow", restorePendingState);
     }
     if (cs) {
+      setPendingSessionId(cs);
+      storeSessionValue(PENDING_SESSION_KEY, cs);
       if (!stored) {
         setError(
           "We couldn't find your document in this browser tab (it is kept only in this tab and never stored on our servers). Paste exactly the document you paid for and click the audit button - your payment will still be honored if it matches.",
         );
-        sessionStorage.setItem("el-pending-session", cs);
         setPhase("error");
-        return;
+        return () => window.removeEventListener("pageshow", restorePendingState);
       }
       setDocument(stored);
       void runPaidAudit(stored, cs);
     }
+    return () => window.removeEventListener("pageshow", restorePendingState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -147,7 +193,11 @@ export default function Home() {
     resetRun();
     setPhase("paying");
     try {
-      sessionStorage.setItem(PENDING_DOC_KEY, document);
+      if (!storeSessionValue(PENDING_DOC_KEY, document)) {
+        throw new Error(
+          "This browser blocked checkout recovery storage. Enable session storage and try again so your document can survive the Stripe redirect.",
+        );
+      }
       const docHash = await sha256Hex(document);
       const response = await fetch("/api/checkout", {
         method: "POST",
@@ -167,9 +217,8 @@ export default function Home() {
 
   // Retry path for a paid session when the document had to be re-pasted.
   async function retryPaidAudit() {
-    const cs = sessionStorage.getItem("el-pending-session");
-    if (!cs || !canAct) return;
-    await runPaidAudit(document, cs);
+    if (!pendingSessionId || !canAct) return;
+    await runPaidAudit(document, pendingSessionId);
   }
 
   // Paid flow step 2 (after returning from Stripe): stream the audit.
@@ -179,6 +228,8 @@ export default function Home() {
     resetRun();
     setIsDemoResult(false);
     setPhase("running");
+    setPendingSessionId(checkoutSessionId);
+    storeSessionValue(PENDING_SESSION_KEY, checkoutSessionId);
     auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       const response = await fetch("/api/audit", {
@@ -191,6 +242,46 @@ export default function Home() {
       const decoder = new TextDecoder();
       let buffer = "";
       let sawTerminal = false;
+
+      const handleEvent = (event: AuditEvent) => {
+        if (event.type === "pass") {
+          setPassStates((prev) => {
+            const next = [...prev];
+            next[event.pass - 1] = event.state === "start" ? "running" : "done";
+            return next;
+          });
+          return;
+        }
+        if (event.type === "result") {
+          setReport(event.report);
+          setPhase("done");
+          sawTerminal = true;
+          setPendingSessionId(null);
+          removeSessionValue(PENDING_DOC_KEY);
+          removeSessionValue(PENDING_SESSION_KEY);
+          return;
+        }
+
+        setError(event.message);
+        setPhase("error");
+        sawTerminal = true;
+        if (event.canRetryPayment === false) {
+          setPendingSessionId(null);
+          removeSessionValue(PENDING_SESSION_KEY);
+        } else {
+          setPendingSessionId(checkoutSessionId);
+          storeSessionValue(PENDING_SESSION_KEY, checkoutSessionId);
+        }
+      };
+
+      const parseEvent = (line: string): AuditEvent => {
+        try {
+          return JSON.parse(line) as AuditEvent;
+        } catch {
+          throw new Error("The audit service returned an unreadable response.");
+        }
+      };
+
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -199,36 +290,22 @@ export default function Home() {
         buffer = lines.pop() ?? "";
         for (const line of lines) {
           if (!line.trim()) continue;
-          const event = JSON.parse(line) as AuditEvent;
-          if (event.type === "pass") {
-            setPassStates((prev) => {
-              const next = [...prev];
-              next[event.pass - 1] = event.state === "start" ? "running" : "done";
-              return next;
-            });
-          } else if (event.type === "result") {
-            setReport(event.report);
-            setPhase("done");
-            sawTerminal = true;
-            sessionStorage.removeItem(PENDING_DOC_KEY);
-            sessionStorage.removeItem("el-pending-session");
-          } else if (event.type === "error") {
-            setError(event.message);
-            setPhase("error");
-            sawTerminal = true;
-            sessionStorage.setItem("el-pending-session", checkoutSessionId);
-          }
+          handleEvent(parseEvent(line));
         }
       }
+      buffer += decoder.decode();
+      if (buffer.trim()) handleEvent(parseEvent(buffer));
       if (!sawTerminal) {
-        setError("The audit stream ended unexpectedly. Please contact us - your payment will be honored.");
+        setError(
+          response.ok
+            ? "The audit stream ended unexpectedly. Your existing payment is still available to retry; do not pay again."
+            : "The audit service could not verify this request. Your existing payment is still available to retry; do not pay again.",
+        );
         setPhase("error");
       }
-    } catch (err) {
+    } catch {
       setError(
-        err instanceof Error && err.message.length > 0
-          ? `We couldn't reach the audit service (${err.message}). Your document is still here - please try again.`
-          : "We couldn't reach the audit service. Your document is still here - please try again.",
+        "We couldn't reach the audit service. Your document and existing payment are still available in this tab - please try again, and do not pay twice.",
       );
       setPhase("error");
     } finally {
@@ -259,8 +336,7 @@ export default function Home() {
     });
   }
 
-  const hasRetrySession =
-    typeof window !== "undefined" && !!sessionStorage.getItem("el-pending-session");
+  const hasRetrySession = !!pendingSessionId;
 
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10">
@@ -305,8 +381,8 @@ export default function Home() {
           </button>
         </div>
         <p className="mt-3 text-xs text-muted">
-          The demo replays a precomputed audit of a synthetic sample memo — free, instant, no
-          signup. Paid audits run live on your document.
+          The demo replays a precomputed audit of a synthetic sample memo — free, no signup. Paid
+          audits run live on your document.
         </p>
       </section>
 
@@ -315,7 +391,7 @@ export default function Home() {
         <StepCard
           n="1"
           title="Paste"
-          body={`Up to ${MAX_DOCUMENT_CHARS.toLocaleString()} characters. Processed in memory, never stored.`}
+          body={`Up to ${MAX_DOCUMENT_CHARS.toLocaleString()} characters. Processed in memory and never stored on our servers.`}
         />
         <StepCard
           n="2"
@@ -363,7 +439,7 @@ export default function Home() {
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold">Audit a document</h2>
           <span className="text-xs text-muted">
-            One-time {PRICE_DISPLAY} per audit · no account · document never stored
+            One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
           </span>
         </div>
         <textarea
@@ -529,11 +605,14 @@ export default function Home() {
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
-        <p>Documents are processed in memory and never stored.</p>
+        <p>
+          Documents are processed in memory and never stored on our servers. Checkout recovery
+          uses this browser tab&apos;s session storage.
+        </p>
         <p>
           Contact:{" "}
-          <a href="mailto:contact@example.com" className="text-primary hover:underline">
-            contact@example.com
+          <a href="mailto:Gregory.Oyan@gmail.com" className="text-primary hover:underline">
+            Gregory.Oyan@gmail.com
           </a>
         </p>
       </footer>

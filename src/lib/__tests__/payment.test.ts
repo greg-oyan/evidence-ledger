@@ -4,7 +4,7 @@ import {
   documentHash,
   evaluatePaidSession,
   isValidDocumentHash,
-  isWithinCheckoutWindow,
+  isWithinPaymentWindow,
   type SessionFacts,
 } from "../payment";
 
@@ -41,7 +41,7 @@ describe("evaluatePaidSession", () => {
     paymentStatus: "paid",
     amountTotal: PRICE_USD_CENTS,
     currency: "usd",
-    createdEpochSeconds: Math.floor(now / 1000) - 60,
+    paymentCreatedEpochSeconds: Math.floor(now / 1000) - 60,
     docHashInMetadata: goodHash,
     consumedAt: undefined,
     expectedAmountCents: PRICE_USD_CENTS,
@@ -68,7 +68,8 @@ describe("evaluatePaidSession", () => {
 
   it("rejects a session created outside the validity window", () => {
     const stale = freshFacts({
-      createdEpochSeconds: Math.floor(now / 1000) - (CHECKOUT_VALIDITY_MINUTES + 1) * 60,
+      paymentCreatedEpochSeconds:
+        Math.floor(now / 1000) - (CHECKOUT_VALIDITY_MINUTES + 1) * 60,
     });
     const v = evaluatePaidSession(stale, goodHash, now);
     expect(v.ok).toBe(false);
@@ -89,26 +90,32 @@ describe("evaluatePaidSession", () => {
   });
 });
 
-describe("isWithinCheckoutWindow", () => {
+describe("isWithinPaymentWindow", () => {
   const now = Date.now();
   const seconds = (ms: number) => Math.floor(ms / 1000);
 
   it("accepts a session created just now", () => {
-    expect(isWithinCheckoutWindow(seconds(now), now)).toBe(true);
+    expect(isWithinPaymentWindow(seconds(now), CHECKOUT_VALIDITY_MINUTES, now)).toBe(true);
   });
 
   it("accepts a session created inside the window", () => {
     const created = seconds(now - (CHECKOUT_VALIDITY_MINUTES - 1) * 60_000);
-    expect(isWithinCheckoutWindow(created, now)).toBe(true);
+    expect(isWithinPaymentWindow(created, CHECKOUT_VALIDITY_MINUTES, now)).toBe(true);
   });
 
   it("rejects a session older than the window", () => {
     const created = seconds(now - (CHECKOUT_VALIDITY_MINUTES + 1) * 60_000);
-    expect(isWithinCheckoutWindow(created, now)).toBe(false);
+    expect(isWithinPaymentWindow(created, CHECKOUT_VALIDITY_MINUTES, now)).toBe(false);
   });
 
   it("rejects a session claiming to be created in the future", () => {
     const created = seconds(now + 5 * 60_000);
-    expect(isWithinCheckoutWindow(created, now)).toBe(false);
+    expect(isWithinPaymentWindow(created, CHECKOUT_VALIDITY_MINUTES, now)).toBe(false);
+  });
+
+  it("uses the supplied validity window", () => {
+    const created = seconds(now - 6 * 60_000);
+    expect(isWithinPaymentWindow(created, 5, now)).toBe(false);
+    expect(isWithinPaymentWindow(created, 10, now)).toBe(true);
   });
 });

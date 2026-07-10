@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { MAX_DOCUMENT_CHARS } from "@/lib/config";
+import { estimateAuditInputTokens } from "@/lib/budget";
+import { AUDIT_TOKEN_BUDGET, MAX_DOCUMENT_CHARS } from "@/lib/config";
 import { isValidDocumentHash } from "@/lib/payment";
 import { createAuditCheckoutSession } from "@/lib/stripeServer";
 
@@ -38,15 +39,22 @@ export async function POST(request: NextRequest) {
   if (!process.env.STRIPE_SECRET_KEY) {
     return json({ message: "Payments aren't configured on this server yet." }, 500);
   }
+  const estimatedInputTokens = estimateAuditInputTokens(docChars);
+  if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
+    return json(
+      {
+        message: `This document is too large to audit within the ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget. Please shorten it before checkout.`,
+      },
+      400,
+    );
+  }
 
   try {
     const origin = request.nextUrl.origin;
     const url = await createAuditCheckoutSession(docHash, origin);
     return json({ url }, 200);
-  } catch (err) {
-    console.error(
-      `[evidence-ledger] checkout session creation failed: ${err instanceof Error ? err.message : err}`,
-    );
+  } catch {
+    console.error("[evidence-ledger] checkout session creation failed.");
     return json(
       { message: "We couldn't start checkout. Please try again in a moment." },
       502,
