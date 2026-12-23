@@ -10,6 +10,7 @@ export const CACHE_WRITE_MULTIPLIER = 1.25; // 5-minute-TTL cache writes
 export const CACHE_READ_MULTIPLIER = 0.1;
 
 export const MAX_DOCUMENT_CHARS = 60_000;
+export const BACKGROUND_JOB_THRESHOLD_CHARS = 10_000;
 
 // Per-pass output ceiling. Non-streaming requests above ~16K risk SDK timeouts.
 export const MAX_TOKENS_PER_PASS = 16_000;

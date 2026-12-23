@@ -177,5 +177,6 @@ export interface LedgerReport {
 // Streaming protocol: newline-delimited JSON events from /api/audit.
 export type AuditEvent =
   | { type: "pass"; pass: number; name: string; state: "start" | "done" }
+  | { type: "retry" }
   | { type: "result"; report: LedgerReport }
   | { type: "error"; message: string; canRetryPayment?: boolean };

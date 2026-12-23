@@ -7,7 +7,10 @@ import { randomUUID } from "node:crypto";
 import { CHECKOUT_VALIDITY_MINUTES, PRICE_USD_CENTS, PRODUCT_NAME } from "./config";
 import { evaluatePaidSession, type PaymentVerification } from "./payment";
 
-const paymentServiceUnavailable = (): PaymentVerification => ({
+type PaymentFailure = Extract<PaymentVerification, { ok: false }>;
+type ConsumedPayment = PaymentFailure | { ok: true; paymentIntentId: string };
+
+const paymentServiceUnavailable = (): PaymentFailure => ({
   ok: false,
   status: 503,
   message:
@@ -15,7 +18,7 @@ const paymentServiceUnavailable = (): PaymentVerification => ({
   canRetryPayment: true,
 });
 
-const paymentAlreadyClaimed = (): PaymentVerification => ({
+const paymentAlreadyClaimed = (): PaymentFailure => ({
   ok: false,
   status: 402,
   message: "This payment was already claimed by an audit request. Each payment covers one run.",
@@ -90,7 +93,7 @@ export async function createAuditCheckoutSession(
 export async function verifyAndConsumePaidSession(
   sessionId: string,
   docHash: string,
-): Promise<PaymentVerification> {
+): Promise<ConsumedPayment> {
   let stripe: Stripe;
   try {
     stripe = getStripe();
@@ -169,5 +172,24 @@ export async function verifyAndConsumePaidSession(
     logStripeFailure("consumption claim", error);
     return paymentServiceUnavailable();
   }
-  return { ok: true };
+  return { ok: true, paymentIntentId: paymentIntent.id };
+}
+
+export async function refundPaymentIntent(
+  paymentIntentId: string,
+  checkoutSessionId: string,
+): Promise<{ refunded: boolean; refundId?: string; error?: string }> {
+  try {
+    const refund = await getStripe().refunds.create({
+      payment_intent: paymentIntentId,
+      reason: "requested_by_customer",
+      metadata: { el_reason: "audit_failed_after_retry", el_checkout_session_id: checkoutSessionId },
+    }, { idempotencyKey: `evidence-ledger-refund-${paymentIntentId}` });
+    if (refund.status === "succeeded" || refund.status === "pending") {
+      return { refunded: true, refundId: refund.id };
+    }
+  } catch (error) {
+    logStripeFailure("refund", error);
+  }
+  return { refunded: false, error: "Stripe did not accept the automatic refund." };
 }

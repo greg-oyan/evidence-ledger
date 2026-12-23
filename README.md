@@ -9,7 +9,7 @@ Start with one claim and read the quoted passage in context. Even an exact quota
 ## Reviewing a document
 
 Evidence Ledger is for reviewers who need to decide whether to approve a proposal,
-pitch deck, or investment memo. Paste the document to get a claim-by-claim report
+pitch deck, or investment memo. Paste or upload the document to get a claim-by-claim report
 with rubric scores, verified passages, and gaps worth asking about.
 
 ![Evidence Ledger homepage on desktop](docs/screenshot.png)
@@ -43,14 +43,55 @@ npx playwright test
 
 ## Limits and export
 
-- The audit reviews only the pasted text, up to 60,000 characters and subject to the
+- The audit reviews text, up to 60,000 characters and subject to the
   audit token budget. It does not check claims against outside sources or prove
   that a claim is false. Read each quoted passage in context before deciding.
+- Upload supports PDF, DOCX, PPTX, XLSX, and UTF-8 TXT. The application accepts
+  files up to 15 MB when self-hosted; Vercel's function request limit is 4.5 MB
+  including multipart overhead. For larger files, split the document or paste the text.
+- Open a quotation to highlight it in the extracted text of its page, slide, cell,
+  or paragraph. The viewer does not reproduce the original layout or OCR scanned
+  images. Word uses paragraphs unless page breaks are present; Excel reads stored
+  cell values rather than recalculating formulas. Editing imported text switches
+  future audits to paragraph references.
 - Documents and ledgers are not stored on the server. Checkout recovery uses
   browser-tab session storage. Live audits send the document to Anthropic.
-- Select **Download report (JSON)** to keep a local copy of the completed report,
-  including claim text and excerpts. The download is generated in the browser.
+  For an upload or a subsequent audit, checkout opens separately so source
+  locations and prior reports can stay in memory. Keep the original tab open.
+- Export reports to Word, PDF, CSV, or JSON. The browser generates the files
+  without server storage or a share link. PDF uses a standard font and
+  transliterates or replaces characters outside ASCII; use Word or JSON to
+  preserve the original text. CSV protects spreadsheet cells from formula input.
+- Compare against the last completed audit in this tab or an exported JSON
+  report. The rubric is a set of fields, not a single numeric score. Reports
+  are not kept between browser sessions.
+- **Delete my data** clears the editor, reports, and checkout recovery in this
+  tab. It does not remove downloaded files or reverse a payment.
 - An already loaded demo can replay offline; checkout and live audits need a connection.
+
+## Paid audit retry and background jobs
+
+- Each verified payment covers one audit, with one automatic retry if the first
+  attempt fails. After two failures, the app asks Stripe for a refund using the
+  same refund idempotency key for that payment. If Stripe cannot accept the refund,
+  keep the receipt and contact the site operator rather than paying again.
+- Background jobs are off by default. Set `EVIDENCE_LEDGER_BACKGROUND_JOBS=1`
+  on a single, continuously running Node.js instance (for example, `npm run
+  build` then `npm run start` on an existing machine, with no added monthly
+  service fee). Audits of 10,000 characters or more can then continue after the
+  browser tab closes, once the app confirms the job started.
+- On return, the browser reconnects using only an opaque job ID. Do not share a
+  job-status URL: its ID grants access to that report until it expires or is
+  deleted. The server keeps job metadata and the report in memory for at most
+  30 minutes from creation; the raw document is held only while processing.
+  After a reload, verified excerpts remain available in the report, but original
+  upload locations are not reconstructed. **Delete my data** purges accessible
+  job records; it does not cancel an already paid run or reverse a payment.
+- The job store is not shared across processes or restart-safe. Vercel and
+  unconfigured servers use the existing tab-bound stream, even for long
+  documents; Vercel cannot guarantee that job creation and polling reach the
+  same process. A deployment timeout or process crash can interrupt retry or
+  refund processing; no new service or persistent backend is provisioned.
 
 ## Getting Started
 
