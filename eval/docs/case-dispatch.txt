@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Business case: Move dispatch to a shared queue
+
+Dispatchers can see a timestamp for each request. The shared queue will remove the need for overtime.
+
+The screen specification includes the request creation time as a visible queue column.
+
+The proposal has no estimate of demand or staffing needs. The requested decision is whether to test the queue during normal hours.

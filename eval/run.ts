@@ -10,22 +10,10 @@
 //
 // Key schema: see eval/README.md.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { z } from "zod";
+import { resolve } from "node:path";
 import { runAudit } from "../src/lib/pipeline";
-import type { LedgerClaim, LedgerReport } from "../src/lib/schemas";
-import { normalizeForMatch } from "../src/lib/verifier";
-
-const KeySchema = z.object({
-  description: z.string().optional(),
-  supported: z.array(z.object({ id: z.string(), quote: z.string().min(1) })),
-  unsupported: z.array(z.object({ id: z.string(), quote: z.string().min(1) })),
-  contradictions: z.array(
-    z.object({ id: z.string(), quoteA: z.string().min(1), quoteB: z.string().min(1) }),
-  ),
-});
-type EvalKey = z.infer<typeof KeySchema>;
+import type { LedgerReport } from "../src/lib/schemas";
+import { loadCorpus, loadEnvLocal, matchClaims, type EvalKey } from "./corpus";
 
 interface DocResult {
   name: string;
@@ -41,28 +29,6 @@ interface DocResult {
   tokens: number;
   costUsd: number;
   seconds: number;
-}
-
-function loadEnvLocal(): void {
-  if (process.env.ANTHROPIC_API_KEY) return;
-  const path = resolve(process.cwd(), ".env.local");
-  if (!existsSync(path)) return;
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const m = line.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
-  }
-}
-
-// A key entry matches an extracted claim when the entry's verbatim quote is
-// contained in the claim's source sentence (both normalized the same way the
-// citation verifier normalizes), or vice versa for quotes longer than the
-// extracted sentence.
-function matchClaims(quote: string, claims: LedgerClaim[]): LedgerClaim[] {
-  const q = normalizeForMatch(quote);
-  return claims.filter((c) => {
-    const s = normalizeForMatch(c.sourceSentence);
-    return s.includes(q) || q.includes(s);
-  });
 }
 
 async function evalDocument(name: string, document: string, key: EvalKey): Promise<DocResult> {
@@ -137,33 +103,15 @@ async function main(): Promise<void> {
 
   const dirFlag = process.argv.indexOf("--dir");
   const root = resolve(dirFlag > -1 ? process.argv[dirFlag + 1] : "eval");
-  const docsDir = join(root, "docs");
-  const keysDir = join(root, "keys");
-  if (!existsSync(docsDir) || !existsSync(keysDir)) {
-    console.error(`Expected ${docsDir} and ${keysDir} to exist.`);
-    process.exit(1);
-  }
-
-  const docFiles = readdirSync(docsDir).filter((f) => f.endsWith(".txt"));
-  if (docFiles.length === 0) {
-    console.error(`No .txt documents found in ${docsDir}.`);
-    process.exit(1);
-  }
-
+  const { documents, errors } = loadCorpus(root, process.argv.includes("--include-drafts"));
   const results: DocResult[] = [];
-  let hadError = false;
-  for (const file of docFiles) {
-    const name = basename(file, ".txt");
-    const keyPath = join(keysDir, `${name}.json`);
-    if (!existsSync(keyPath)) {
-      console.error(`Missing answer key: ${keyPath}`);
-      hadError = true;
-      continue;
-    }
-    // Tolerate a UTF-8 BOM - Windows editors commonly add one to JSON files.
-    const keyRaw = readFileSync(keyPath, "utf8").replace(/^﻿/, "");
-    const key = KeySchema.parse(JSON.parse(keyRaw));
-    const document = readFileSync(join(docsDir, file), "utf8");
+  let hadError = errors.length > 0;
+  for (const error of errors) console.error(error);
+  if (!hadError && documents.length === 0) {
+    console.log("No approved documents to evaluate. Draft keys are skipped by default.");
+    return;
+  }
+  for (const { name, document, key } of documents) {
     try {
       results.push(await evalDocument(name, document, key));
     } catch (err) {

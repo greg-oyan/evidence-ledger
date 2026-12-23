@@ -41,7 +41,7 @@ import {
   type LedgerClaim,
   type LedgerReport,
 } from "./schemas";
-import { deriveStatus } from "./status";
+import { deriveStatus, type StatusInputs } from "./status";
 import { emptyVerifierStats, normalizeForMatch, verifyCitation } from "./verifier";
 
 export class PipelineError extends Error {
@@ -82,6 +82,32 @@ const SEVERITY_ORDER: Record<DerivedStatus, number> = {
   "Opinion (not scoreable)": 4,
 };
 
+export function resolveClaimStatus(
+  inputs: StatusInputs & { quantified: boolean; verifiedPassageCount: number },
+) {
+  const evidencePresent: StatusInputs["evidencePresent"] =
+    inputs.verifiedPassageCount === 0 ||
+    (inputs.quantified && inputs.supportDirectness !== "direct")
+      ? "none"
+      : inputs.evidencePresent === "none"
+        ? "partial"
+        : inputs.evidencePresent;
+  const status = deriveStatus({ ...inputs, evidencePresent });
+  return { evidencePresent, status, absence: status === "No support found" };
+}
+
+export interface AuditModel {
+  id: string;
+  inputPricePerMtok: number;
+  outputPricePerMtok: number;
+}
+
+const DEFAULT_AUDIT_MODEL: AuditModel = {
+  id: MODEL,
+  inputPricePerMtok: INPUT_PRICE_PER_MTOK,
+  outputPricePerMtok: OUTPUT_PRICE_PER_MTOK,
+};
+
 export function assertAuditPreflight(document: string): void {
   const estimatedInputTokens = estimateAuditInputTokens(document.length);
   if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
@@ -95,6 +121,7 @@ export function assertAuditPreflight(document: string): void {
 export async function runAudit(
   document: string,
   onProgress: ProgressCallback,
+  model: AuditModel = DEFAULT_AUDIT_MODEL,
 ): Promise<LedgerReport> {
   const started = Date.now();
 
@@ -151,7 +178,7 @@ export async function runAudit(
     let countedInputTokens: number;
     try {
       const count = await client.messages.countTokens({
-        model: MODEL,
+        model: model.id,
         system: SYSTEM_PROMPT,
         messages,
       });
@@ -177,7 +204,7 @@ export async function runAudit(
     let response: Anthropic.Message;
     try {
       response = await client.messages.create({
-        model: MODEL,
+        model: model.id,
         max_tokens: maxTokens,
         system: SYSTEM_PROMPT,
         messages,
@@ -365,7 +392,7 @@ export async function runAudit(
       const verified = new Map<string, string[]>();
       const failedCitations: string[] = [];
       for (const r of out.results) {
-        if (!sourceByClaim.has(r.id) && pass !== 5) continue;
+        if (!sourceByClaim.has(r.id)) continue;
         const kept: string[] = [];
         for (const p of r.passages) {
           stats.checked += 1;
@@ -417,37 +444,22 @@ export async function runAudit(
 
   const supportA = await progress(3, () => runSupportPass(3, () => supportAPrompt(claimsJson)));
   const supportB = await progress(4, () => runSupportPass(4, () => supportBPrompt(claimsJson)));
+  const supportC = await progress(5, () => runSupportPass(5, () => supportCPrompt(claimsJson)));
 
-  // Union of A and B, deduplicated on normalized passage text.
   const supportByClaim = new Map<string, string[]>();
   for (const c of scoredClaims) {
     const merged: string[] = [];
     const seen = new Set<string>();
-    for (const p of [...(supportA.get(c.id) ?? []), ...(supportB.get(c.id) ?? [])]) {
-      const key = normalizeForMatch(p);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(p);
+    for (const support of [supportA, supportB, supportC]) {
+      for (const passage of support.get(c.id) ?? []) {
+        const key = normalizeForMatch(passage);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(passage);
+      }
     }
     supportByClaim.set(c.id, merged);
   }
-
-  await progress(5, async () => {
-    const unsupported = scoredClaims.filter(
-      (c) => (supportByClaim.get(c.id) ?? []).length === 0,
-    );
-    if (unsupported.length === 0) return; // nothing left to sweep for
-    const unsupportedJson = JSON.stringify(
-      unsupported.map((c) => ({ id: c.id, claim: c.claim, source_sentence: c.source_sentence })),
-      null,
-      2,
-    );
-    const supportC = await runSupportPass(5, () => supportCPrompt(unsupportedJson));
-    for (const c of unsupported) {
-      const found = supportC.get(c.id) ?? [];
-      if (found.length > 0) supportByClaim.set(c.id, found);
-    }
-  });
 
   // -------------------------------------------------------------------------
   // Pass 6: Judge and contradict. Contradiction citations are verified with
@@ -546,21 +558,14 @@ export async function runAudit(
     const score = scoreById.get(c.id);
     if (!score) continue; // dropped by judge pass
     const supportPassages = supportByClaim.get(c.id) ?? [];
-    // evidence_present is grounded in the deterministic verifier, not model
-    // say-so: zero verified passages forces "none"; any verified passage
-    // forbids "none" (the absence label requires no hits across A, B and C).
-    const evidencePresent =
-      supportPassages.length === 0
-        ? "none"
-        : score.evidence_present === "none"
-          ? "partial"
-          : score.evidence_present;
     const contradicted = contradictedIds.has(c.id);
-    const status = deriveStatus({
+    const { evidencePresent, status, absence } = resolveClaimStatus({
       claimType: typeById.get(c.id)!,
       contradicted,
-      evidencePresent,
+      evidencePresent: score.evidence_present,
       supportDirectness: score.support_directness,
+      quantified: score.quantified,
+      verifiedPassageCount: supportPassages.length,
     });
     ledgerClaims.push({
       id: c.id,
@@ -568,8 +573,8 @@ export async function runAudit(
       type: typeById.get(c.id)!,
       status,
       sourceSentence: c.source_sentence,
-      supportPassages,
-      absence: status === "No support found",
+      supportPassages: evidencePresent === "none" ? [] : supportPassages,
+      absence,
       rubric: {
         evidencePresent,
         supportDirectness: score.support_directness,
@@ -655,10 +660,10 @@ export async function runAudit(
   });
 
   const estimatedCostUsd =
-    (usage.inputTokens * INPUT_PRICE_PER_MTOK +
-      usage.cacheCreationTokens * INPUT_PRICE_PER_MTOK * CACHE_WRITE_MULTIPLIER +
-      usage.cacheReadTokens * INPUT_PRICE_PER_MTOK * CACHE_READ_MULTIPLIER +
-      usage.outputTokens * OUTPUT_PRICE_PER_MTOK) /
+    (usage.inputTokens * model.inputPricePerMtok +
+      usage.cacheCreationTokens * model.inputPricePerMtok * CACHE_WRITE_MULTIPLIER +
+      usage.cacheReadTokens * model.inputPricePerMtok * CACHE_READ_MULTIPLIER +
+      usage.outputTokens * model.outputPricePerMtok) /
     1_000_000;
   const totalTokens =
     usage.inputTokens +

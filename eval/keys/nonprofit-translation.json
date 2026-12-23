@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Nonprofit operating plan: Translate service forms.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The service desk will keep the paper versions available."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The translations will reach every eligible household."
+    }
+  ],
+  "contradictions": []
+}

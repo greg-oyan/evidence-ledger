@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Business case: Submeter a leased floor.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Facilities can export the meter readings as a spreadsheet."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The meters will pay for themselves through lower energy use."
+    }
+  ],
+  "contradictions": []
+}

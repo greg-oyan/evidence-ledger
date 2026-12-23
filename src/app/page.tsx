@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
@@ -668,6 +669,7 @@ export default function Home() {
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
+        <p><Link href="/accuracy" className="text-primary underline underline-offset-4">Accuracy</Link></p>
         <p>
           Documents are processed in memory and never stored on our servers. Checkout recovery
           uses this browser tab&apos;s session storage.
@@ -875,7 +877,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
           <RubricDef
             name="Evidence present"
             values="yes / partial / none found in 3 passes"
-            detail="Whether verified passages elsewhere in the document establish the claim. A claim only earns the absence label after three independent search passes (semantic, adversarial, section sweep) find no verifiable passage."
+            detail="Whether verified passages elsewhere in the document establish the claim. A claim only earns the absence label after three independent searches find no qualifying evidence. For quantified claims, related passages that do not establish the number do not count."
           />
           <RubricDef
             name="Support directness"
@@ -919,7 +921,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
             involves this claim.
           </li>
           <li>
-            <span className="text-foreground">No support found</span> — no verified passage
+            <span className="text-foreground">No support found</span> — no qualifying support
             across all three search passes.
           </li>
           <li>

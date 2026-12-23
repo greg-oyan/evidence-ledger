@@ -10,6 +10,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "eval": "tsx eval/run.ts",
+    "eval:metrics": "tsx eval/metrics.ts",
+    "eval:compare": "tsx eval/compare.ts",
     "fixture": "tsx scripts/generate-fixture.ts"
   },
   "dependencies": {

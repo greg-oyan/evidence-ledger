@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Business case: Stock critical spares.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The proposed inventory can be accessed during an emergency closure."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "Holding local spares is cheaper than using emergency delivery."
+    }
+  ],
+  "contradictions": []
+}

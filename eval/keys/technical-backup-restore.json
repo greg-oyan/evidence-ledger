@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Technical proposal: Verify backup restores.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Restore drills will use an isolated environment."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The approach prevents all loss of production data."
+    }
+  ],
+  "contradictions": []
+}

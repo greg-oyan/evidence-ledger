@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Transition memo: Supplier handover
+
+Purchasing will retain access to the prior order archive. The handover will not disrupt deliveries.
+
+The offboarding checklist converts the archive account to read-only and assigns it to the purchasing team.
+
+The carrier schedule is outside the handover checklist. The memo requests a decision on how to handle orders that are still open at cutover.

@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Technical proposal: Verify backup restores
+
+Restore drills will use an isolated environment. The approach prevents all loss of production data.
+
+The runbook directs operators to create a disposable namespace that cannot write to production.
+
+The proposal tests restoration from snapshots, not prevention of every failure. The proposal asks whether the drill should become part of routine maintenance.

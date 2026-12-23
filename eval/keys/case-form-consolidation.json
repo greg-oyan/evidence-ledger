@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Business case: Consolidate request forms.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The same approval queue will receive requests from both entry points."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "Consolidation will shorten approval times."
+    }
+  ],
+  "contradictions": []
+}
