@@ -8,6 +8,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
+  authors: [{ name: "Greg Oyan", url: "https://greg-oyan.github.io/" }],
+  creator: "Greg Oyan",
   title: "Evidence Ledger",
   description:
     "Paste a document, receive an evidence ledger: every major claim extracted, classified, scored, and matched to verbatim supporting passages or a documented absence.",
