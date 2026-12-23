@@ -122,6 +122,20 @@ describe("parseDocumentBuffer", () => {
     expect(findCitationInSegments("First second.", segments)).toMatchObject({ matchStart: 0, matchEnd: text.length });
   });
 
+  it("ignores section slide IDs and entries without relationships in the main list", async () => {
+    const buffer = await officeFile({
+      "ppt/presentation.xml": `<p:presentation>
+        <p:extLst><p:ext><p14:sectionLst><p14:section><p14:sldIdLst><p14:sldId id="257"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst>
+        <p:sldIdLst><p:sldId id="256"/><p:sldId id="257" r:id="slide"/></p:sldIdLst>
+      </p:presentation>`,
+      "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="slide" Target="slides/slide7.xml"/></Relationships>',
+      "ppt/slides/slide7.xml": "<a:p><a:r><a:t>A sectioned slide.</a:t></a:r></a:p>",
+    });
+    expect((await parseDocumentBuffer(buffer, "sectioned.pptx")).segments).toMatchObject([
+      { label: "Slide 1", text: "A sectioned slide." },
+    ]);
+  });
+
   it("limits expanded shared cell values cumulatively, including separators", async () => {
     const value = "x".repeat((MAX_DOCUMENT_CHARS - 2) / 2);
     const workbook = (cells: number) => officeFile({

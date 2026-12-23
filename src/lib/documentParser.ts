@@ -202,12 +202,18 @@ async function* slideParts(office: Awaited<ReturnType<typeof openOfficeFile>>) {
     }
   }
   let number = 0;
-  for (const list of elements(await office.read(presentation), "sldIdLst")) {
-    for (const slide of elements(children(list), "sldId")) {
-      const path = targets.get(relationshipId(slide) ?? "");
-      if (!path || !/^ppt\/slides\/[^/]+\.xml$/.test(path)) throw new Error("Missing PowerPoint slide relationship.");
-      yield { path, number: ++number };
-    }
+  const root = (await office.read(presentation)).find((node) => tag(node).split(":").at(-1) === "presentation");
+  if (!root) return;
+  const prefix = tag(root).slice(0, -"presentation".length);
+  const list = children(root).find((node) => tag(node) === `${prefix}sldIdLst`);
+  if (!list) return;
+  for (const slide of children(list)) {
+    if (tag(slide) !== `${prefix}sldId`) continue;
+    const id = relationshipId(slide);
+    if (!id) continue;
+    const path = targets.get(id);
+    if (!path || !/^ppt\/slides\/[^/]+\.xml$/.test(path)) throw new Error("Missing PowerPoint slide relationship.");
+    yield { path, number: ++number };
   }
 }
 

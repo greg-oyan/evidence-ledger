@@ -4,6 +4,19 @@ export function clearBackgroundJobId(storage: Pick<Storage, "getItem" | "removeI
   if (storage.getItem(BACKGROUND_JOB_KEY) === jobId) storage.removeItem(BACKGROUND_JOB_KEY);
 }
 
+export function waitForNextJobPoll(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 export async function withBackgroundJobLock(jobId: string, run: () => Promise<void>): Promise<boolean> {
   if (!navigator.locks) {
     await run();

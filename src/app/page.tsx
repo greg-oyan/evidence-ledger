@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { BACKGROUND_JOB_KEY, clearBackgroundJobId, withBackgroundJobLock } from "@/lib/backgroundJobClient";
+import { BACKGROUND_JOB_KEY, clearBackgroundJobId, waitForNextJobPoll, withBackgroundJobLock } from "@/lib/backgroundJobClient";
 import { BACKGROUND_JOB_THRESHOLD_CHARS, MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import type { PublicAuditJob } from "@/lib/jobs";
@@ -43,6 +43,7 @@ const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
 const PENDING_DOC_KEY = "el-pending-document";
 const PENDING_SESSION_KEY = "el-pending-session";
 const CHECKOUT_RETURN_KEY = "el-checkout-return";
+const DELETE_MY_DATA = Symbol("delete-my-data");
 
 type AuditSource = { text: string; segments: SourceSegment[] };
 type UploadDetails = Pick<ParsedDocument, "fileName" | "format" | "warnings">;
@@ -169,7 +170,12 @@ export default function Home() {
   const activeJobRef = useRef<string | null>(null);
   const heldJobRef = useRef<string | null>(null);
   const knownJobIdsRef = useRef(new Set<string>());
-  useEffect(() => () => checkoutCleanupRef.current?.(), []);
+  useEffect(() => () => {
+    dataControllerRef.current?.abort();
+    dataControllerRef.current = null;
+    runningRef.current = false;
+    checkoutCleanupRef.current?.();
+  }, []);
 
   const overLimit = document.length > MAX_DOCUMENT_CHARS;
   const isSample = document === SAMPLE_DOCUMENT;
@@ -280,7 +286,7 @@ export default function Home() {
   function deleteMyData() {
     const jobIds = new Set(knownJobIdsRef.current);
     knownJobIdsRef.current.clear();
-    dataControllerRef.current?.abort();
+    dataControllerRef.current?.abort(DELETE_MY_DATA);
     dataControllerRef.current = null;
     checkoutCleanupRef.current?.();
     for (const key of [PENDING_DOC_KEY, PENDING_SESSION_KEY, CHECKOUT_RETURN_KEY]) {
@@ -584,7 +590,7 @@ export default function Home() {
         }
         setRetryingAudit(job.attempt === 2);
         setPassStates(PASS_LABELS.map((_, i) => i + 1 < job.currentPass ? "done" : i + 1 === job.currentPass ? "running" : "pending"));
-        await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+        await waitForNextJobPoll(signal);
       }
     } catch {
       if (signal.aborted) return;
@@ -644,7 +650,13 @@ export default function Home() {
           backgroundUnavailable?: boolean; message?: string; canRetryPayment?: boolean;
         };
         if (signal.aborted) {
-          if (background.status === 202 && job.jobId) void fetch(jobUrl(job.jobId), { method: "DELETE", keepalive: true }).catch(() => {});
+          if (background.status === 202 && job.jobId) {
+            if (signal.reason === DELETE_MY_DATA) {
+              void fetch(jobUrl(job.jobId), { method: "DELETE", keepalive: true }).catch(() => {});
+            } else if (!readBackgroundJobId()) {
+              storeBackgroundJobId(job.jobId);
+            }
+          }
           return;
         }
         if (background.ok && job.jobId) {

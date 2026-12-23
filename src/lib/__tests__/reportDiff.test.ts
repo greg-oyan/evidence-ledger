@@ -51,6 +51,21 @@ describe("compareReports", () => {
     }
   });
 
+  it("pairs exact matches among reordered duplicates before pairing remaining edits", () => {
+    const first = { ...claim("C1", "Repeated claim"), supportPassages: ["First passage."] };
+    const second = { ...first, id: "C2", status: "Supported" as const };
+    const third = { ...first, id: "C3", rubric: { ...first.rubric, forecastDependent: !first.rubric.forecastDependent } };
+    const fourth = { ...first, id: "C4", supportPassages: ["Fourth passage."] };
+    const edited = { ...first, id: "new", supportPassages: ["Replacement passage."] };
+    const previous = input([first, second, third, fourth]);
+    expect(compareReports(previous, input([fourth, third, second, first]))).toMatchObject({
+      changed: [], added: [], removed: [], unchangedCount: 4,
+    });
+    expect(compareReports(previous, input([edited, fourth, third, second]))).toMatchObject({
+      changed: [{ previous: first, current: edited, evidenceChanged: true }], added: [], removed: [], unchangedCount: 3,
+    });
+  });
+
   it("reports score-only changes and empty reports", () => {
     const prior = claim("a", "First");
     const current: LedgerClaim = { ...prior, rubric: { ...prior.rubric, forecastDependent: !prior.rubric.forecastDependent } };

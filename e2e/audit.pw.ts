@@ -335,7 +335,13 @@ test("reconnects to a long paid audit after reload using only the opaque job ID"
   await expect(page.getByRole("heading", { name: "Resumed background audit..." })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveValue("");
   await expect(page.getByText(/Pass 3: Support search A/)).toBeVisible();
+  await page.getByRole("link", { name: "Accuracy" }).click();
+  await expect(page.getByRole("heading", { name: "Accuracy" })).toBeVisible();
   completed = true;
+  await expect.poll(() => page.evaluate((id) => navigator.locks.query().then(({ held }) =>
+    held?.some(({ name }) => name === `el-background-job:${id}`)), jobId)).toBe(false);
+  expect(await page.evaluate(() => localStorage.getItem("el-background-job"))).toBe(jobId);
+  await page.getByRole("link", { name: "Back to Evidence Ledger" }).click();
   await expect(page.getByRole("heading", { name: "Decision risk summary" })).toBeVisible();
   await expect(page.getByText(/Verified excerpts are available/)).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("el-background-job"))).toBeNull();
