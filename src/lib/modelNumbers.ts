@@ -1,7 +1,7 @@
 export type DocumentNumber = { token: string; value: number; offset: number; context: string };
 
-const quantity = String.raw`(?:[-−+]?\s?[$€£]?\s?)(?:\d{1,3}(?:,\d{3})+|\d+|\.\d+)(?:\.\d+)?(?:e[+-]?\d+)?(?:\s*(?:thousand|million|billion|trillion|%))?`;
-const pattern = new RegExp(String.raw`\(\s*(${quantity})\s*\)|(?<![\w.,])${quantity}(?![\w]|\.\d|,\d)`, "gi");
+const quantity = String.raw`(?:[-−+]?\s?[$€£]?\s?)(?:\d{1,3}(?:,\d{3})+|\d+|\.\d+)(?:\.\d+)?(?:e[+-]?\d+)?(?:\s*(?:thousand|million|billion|trillion)|[\p{Zs}\t]*%)?`;
+const pattern = new RegExp(String.raw`\(\s*(${quantity})\s*\)|(?<![\w.,])${quantity}(?![\w]|\.\d|,\d)`, "giu");
 
 export function numbersInDocument(document: string): { numbers: DocumentNumber[]; truncated: boolean } {
   const numbers: DocumentNumber[] = [];

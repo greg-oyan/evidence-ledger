@@ -49,6 +49,11 @@ describe("local workbook model", () => {
     ]);
   });
 
+  it("attaches a percent sign only to a figure on the same line", () => {
+    expect(numbersInDocument("15\n% change; 20\r\n% annual; 30\u2028% growth; 25%; 50 %; 75\u00a0%").numbers
+      .map(({ value }) => value)).toEqual([15, 20, 30, 0.25, 0.5, 0.75]);
+  });
+
   it("ranks assumptions by seeded one-at-a-time reversals and tracks joint outcomes", async () => {
     const engine = createFormulaEngine(await load("excel-formula-eval.xlsx"));
     const settings = { output: "SHEET1!D1", threshold: 6, direction: "atLeast" as const,
