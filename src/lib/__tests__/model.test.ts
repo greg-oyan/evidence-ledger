@@ -42,6 +42,13 @@ describe("local workbook model", () => {
     ]);
   });
 
+  it("reads a complete parenthesized accounting amount as negative", () => {
+    expect(numbersInDocument("Loss ($2.5 million), adjustment ( 1,200 ), change (−8%), unfinished (9.").numbers
+      .map(({ token, value }) => [token, value])).toEqual([
+      ["($2.5 million)", -2500000], ["( 1,200 )", -1200], ["(−8%)", -0.08], ["9", 9],
+    ]);
+  });
+
   it("ranks assumptions by seeded one-at-a-time reversals and tracks joint outcomes", async () => {
     const engine = createFormulaEngine(await load("excel-formula-eval.xlsx"));
     const settings = { output: "SHEET1!D1", threshold: 6, direction: "atLeast" as const,
