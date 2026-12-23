@@ -8,12 +8,12 @@ export function numbersInDocument(document: string): { numbers: DocumentNumber[]
   for (const match of document.matchAll(pattern)) {
     if (numbers.length === 200) return { numbers, truncated: true };
     const token = match[0].trim();
-    const accounting = match[1] !== undefined;
     const normalized = (match[1] ?? token).toLowerCase().replace(/[$€£,\s]/g, "").replace("−", "-");
+    const accounting = match[1] !== undefined && !/^[+-]/.test(normalized);
     const scale = /(?:thousand|million|billion|trillion|%)$/.exec(normalized)?.[0];
     const multiplier = scale ? ({ thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12, "%": 0.01 })[scale]! : 1;
     const amount = Number(scale ? normalized.slice(0, -scale.length) : normalized) * multiplier;
-    const value = accounting ? -Math.abs(amount) : amount;
+    const value = accounting ? -amount : amount;
     if (!Number.isFinite(value)) continue;
     const offset = match.index;
     const start = Math.max(0, offset - 45);

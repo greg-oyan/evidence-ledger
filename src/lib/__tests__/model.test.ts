@@ -49,6 +49,14 @@ describe("local workbook model", () => {
     ]);
   });
 
+  it.each([
+    ["(+8%)", 0.08],
+    ["(-3)", -3],
+    ["($2.5 million)", -2500000],
+  ])("honors an explicit sign before applying the accounting rule to %s", (token, value) => {
+    expect(numbersInDocument(token).numbers).toEqual([{ token, value, offset: 0, context: token }]);
+  });
+
   it("attaches a percent sign only to a figure on the same line", () => {
     expect(numbersInDocument("15\n% change; 20\r\n% annual; 30\u2028% growth; 25%; 50 %; 75\u00a0%").numbers
       .map(({ value }) => value)).toEqual([15, 20, 30, 0.25, 0.5, 0.75]);
