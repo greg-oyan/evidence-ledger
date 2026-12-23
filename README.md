@@ -1,4 +1,10 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Evidence Ledger
+
+Created by [Greg Oyan](https://greg-oyan.github.io/) · [Citation](CITATION.cff)
+
+Greg Oyan’s document review prototype pairs claims with supporting passages and flags gaps in the source text.
+
+Start with one claim and read the quoted passage in context. Even an exact quotation can leave part of a claim unsupported.
 
 ## Getting Started
 
