@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import { SAMPLE_DOCUMENT, SAMPLE_LABEL } from "@/lib/sample";
@@ -40,8 +40,8 @@ const IMPACT_ORDER: Record<DecisionImpact, number> = { high: 0, medium: 1, low: 
 const STATUS_STYLE: Record<DerivedStatus, string> = {
   Supported: "text-ok border-ok/40 bg-ok/10",
   "Weakly supported": "text-[#d8a030] border-[#d8a030]/40 bg-[#d8a030]/10",
-  "No support found": "text-accent border-accent/40 bg-accent/10",
-  Contradicted: "text-accent border-accent/60 bg-accent/15",
+  "No support found": "text-accent border-accent/40 bg-background",
+  Contradicted: "text-accent border-accent/60 bg-background",
   "Opinion (not scoreable)": "text-muted border-border-subtle bg-surface-raised",
 };
 
@@ -78,6 +78,25 @@ function removeSessionValue(key: string): void {
   }
 }
 
+function subscribeToConnection(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function downloadReport(report: LedgerReport, isDemo: boolean) {
+  const blob = new Blob([JSON.stringify(report, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement("a");
+  link.href = url;
+  link.download = isDemo ? "evidence-ledger-synthetic-sample.json" : "evidence-ledger-report.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export default function Home() {
   const [document, setDocument] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -90,13 +109,15 @@ export default function Home() {
   const [sortMode, setSortMode] = useState<SortMode>("rank");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
+  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
   const runningRef = useRef(false);
   const demoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const auditSectionRef = useRef<HTMLDivElement>(null);
 
   const overLimit = document.length > MAX_DOCUMENT_CHARS;
   const isSample = document === SAMPLE_DOCUMENT;
-  const canAct = document.trim().length > 0 && !overLimit && phase !== "running" && phase !== "paying";
+  const isEmpty = document.trim().length === 0;
+  const canAct = online && !isEmpty && !overLimit && phase !== "running" && phase !== "paying";
 
   // Handle returning from Stripe Checkout (?cs=...) or a canceled payment.
   // One-time hydration from the URL and sessionStorage (external systems);
@@ -194,9 +215,11 @@ export default function Home() {
     setPhase("paying");
     try {
       if (!storeSessionValue(PENDING_DOC_KEY, document)) {
-        throw new Error(
+        setError(
           "This browser blocked checkout recovery storage. Enable session storage and try again so your document can survive the Stripe redirect.",
         );
+        setPhase("error");
+        return;
       }
       const docHash = await sha256Hex(document);
       const response = await fetch("/api/checkout", {
@@ -206,12 +229,14 @@ export default function Home() {
       });
       const body = (await response.json()) as { url?: string; message?: string };
       if (!response.ok || !body.url) {
-        throw new Error(body.message ?? "We couldn't start checkout. Please try again.");
+        setError(body.message ?? "We couldn't start checkout. Please try again.");
+        setPhase("error");
+        return;
       }
       window.location.assign(body.url);
-    } catch (err) {
+    } catch {
       setPhase("error");
-      setError(err instanceof Error ? err.message : String(err));
+      setError("We couldn't start checkout. Your document is still in the editor. Please try again.");
     }
   }
 
@@ -224,6 +249,11 @@ export default function Home() {
   // Paid flow step 2 (after returning from Stripe): stream the audit.
   async function runPaidAudit(doc: string, checkoutSessionId: string) {
     if (runningRef.current) return;
+    if (!navigator.onLine) {
+      setError("Your existing payment is available to retry when you're back online. Do not pay again.");
+      setPhase("error");
+      return;
+    }
     runningRef.current = true;
     resetRun();
     setIsDemoResult(false);
@@ -369,12 +399,12 @@ export default function Home() {
           <button
             onClick={runDemo}
             disabled={phase === "running" || phase === "paying"}
-            className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
+            className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-background hover:brightness-110 disabled:opacity-40"
           >
             Watch the free demo
           </button>
           <button
-            onClick={() => auditSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
+            onClick={() => window.document.getElementById("audit-document")?.focus()}
             className="rounded border border-accent/60 px-5 py-2.5 text-sm font-semibold text-accent hover:bg-accent/10"
           >
             Audit your document — {PRICE_DISPLAY}
@@ -437,12 +467,16 @@ export default function Home() {
         className="scroll-mt-6 rounded-lg border border-border-subtle bg-surface p-4"
       >
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">Audit a document</h2>
+          <h2 className="text-base font-semibold">
+            <label htmlFor="audit-document">Audit a document</label>
+          </h2>
           <span className="text-xs text-muted">
             One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
           </span>
         </div>
         <textarea
+          id="audit-document"
+          aria-describedby={isEmpty ? "audit-empty" : undefined}
           value={document}
           onChange={(e) => setDocument(e.target.value)}
           placeholder="Paste the document to audit…"
@@ -454,7 +488,7 @@ export default function Home() {
             <button
               onClick={runDemo}
               disabled={phase === "running" || phase === "paying"}
-              className="rounded bg-primary px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
+              className="rounded bg-primary px-5 py-2 text-sm font-semibold text-background hover:brightness-110 disabled:opacity-40"
             >
               Run free demo replay
             </button>
@@ -462,7 +496,7 @@ export default function Home() {
             <button
               onClick={startCheckout}
               disabled={!canAct}
-              className="rounded bg-accent px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded bg-accent px-5 py-2 text-sm font-semibold text-background hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {phase === "paying" ? "Opening checkout…" : `Audit — ${PRICE_DISPLAY}`}
             </button>
@@ -497,6 +531,20 @@ export default function Home() {
             {document.length.toLocaleString()} / {MAX_DOCUMENT_CHARS.toLocaleString()}
           </span>
         </div>
+        {isEmpty && (
+          <p id="audit-empty" className="mt-2 text-sm text-muted">
+            Paste a document to start an audit, or load the synthetic sample to try the free demo.
+          </p>
+        )}
+        <p role="status" className={online ? "sr-only" : "mt-2 text-sm text-accent"}>
+          {!online && "You’re offline. Reconnect to run a paid audit. The free demo still works."}
+        </p>
+        <p role="status" className="sr-only">
+          {phase === "paying" && "Opening checkout…"}
+          {phase === "running" &&
+            (isDemoResult ? "Replaying precomputed audit" : "Running audit")}
+          {phase === "done" && "Audit report ready."}
+        </p>
         {isSample && (
           <p className="mt-2 text-xs text-muted">
             This is the bundled synthetic sample. Its audit is precomputed and replays for free
@@ -509,7 +557,7 @@ export default function Home() {
             Trim it down and the audit button will re-enable.
           </p>
         )}
-        {notice && <p className="mt-2 text-sm text-primary">{notice}</p>}
+        {notice && <p role="status" className="mt-2 text-sm text-primary">{notice}</p>}
       </section>
 
       {/* ---------- Progress ---------- */}
@@ -544,7 +592,7 @@ export default function Home() {
 
       {/* ---------- Error ---------- */}
       {phase === "error" && error && (
-        <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+        <section role="alert" className="mt-6 rounded-lg border border-accent/50 bg-surface p-4 text-sm">
           <h2 className="font-semibold text-accent">Something needs your attention</h2>
           <p className="mt-1 leading-relaxed">{error}</p>
         </section>
@@ -554,7 +602,7 @@ export default function Home() {
       {phase === "done" && report && (
         <>
           {isDemoResult && (
-            <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+            <section className="mt-6 rounded-lg border border-accent/50 bg-surface p-4 text-sm">
               <span className="font-semibold text-accent">Precomputed demonstration.</span>{" "}
               This is the stored result of a real audit of the synthetic sample memo, replayed
               without calling the model. A paid audit runs the full pipeline live on your
@@ -562,7 +610,15 @@ export default function Home() {
             </section>
           )}
           <section className="mt-6 rounded-lg border border-primary/40 bg-surface p-4">
-            <h2 className="text-sm font-semibold text-primary">Decision risk summary</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-primary">Decision risk summary</h2>
+              <button
+                onClick={() => downloadReport(report, isDemoResult)}
+                className="rounded border border-primary/60 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10"
+              >
+                Download report (JSON)
+              </button>
+            </div>
             <p className="mt-2 text-sm leading-relaxed">{report.fragilitySummary}</p>
             <p className="mt-3 text-xs text-muted">
               {report.claims.length} claims · audit ran in {(report.elapsedMs / 1000).toFixed(1)}s
@@ -572,13 +628,20 @@ export default function Home() {
             </p>
           </section>
 
-          <section className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface">
+          <section
+            aria-label="Audit claims"
+            tabIndex={0}
+            className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface"
+          >
             <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border-subtle text-xs uppercase tracking-wide text-muted">
                   <th className="px-4 py-3 font-medium">Claim</th>
                   <th className="px-4 py-3 font-medium">Type</th>
-                  <th className="px-4 py-3 font-medium">
+                  <th
+                    aria-sort={sortMode === "rank" ? "none" : sortMode === "impact-desc" ? "descending" : "ascending"}
+                    className="px-4 py-3 font-medium"
+                  >
                     <button onClick={cycleSort} className="uppercase tracking-wide hover:text-primary">
                       Impact {sortMode === "rank" ? "⇅" : sortMode === "impact-desc" ? "↓" : "↑"}
                     </button>
@@ -641,6 +704,7 @@ function ClaimRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const detailsId = useId();
   return (
     <>
       <tr
@@ -648,8 +712,18 @@ function ClaimRow({
         className="cursor-pointer border-b border-border-subtle last:border-b-0 hover:bg-surface-raised"
       >
         <td className="px-4 py-3">
-          <span className="mr-2 text-xs text-muted">{expanded ? "▾" : "▸"}</span>
-          {claim.text}
+          <button
+            aria-expanded={expanded}
+            aria-controls={expanded ? detailsId : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle();
+            }}
+            className="text-left"
+          >
+            <span aria-hidden="true" className="mr-2 text-xs text-muted">{expanded ? "▾" : "▸"}</span>
+            {claim.text}
+          </button>
         </td>
         <td className="whitespace-nowrap px-4 py-3 text-muted">{claim.type}</td>
         <td className="px-4 py-3 capitalize">{claim.rubric.decisionImpact}</td>
@@ -662,7 +736,7 @@ function ClaimRow({
         </td>
       </tr>
       {expanded && (
-        <tr className="border-b border-border-subtle bg-background/60 last:border-b-0">
+        <tr id={detailsId} className="border-b border-border-subtle bg-background/60 last:border-b-0">
           <td colSpan={4} className="px-4 py-4 sm:px-6">
             <div className="grid gap-4 text-sm md:grid-cols-2">
               <div>
@@ -770,18 +844,26 @@ function RubricField({ label, value }: { label: string; value: string }) {
 }
 
 function RubricModal({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const labelId = useId();
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      onClick={onClose}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={labelId}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+      className="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-lg border border-border-subtle bg-surface text-foreground backdrop:bg-black/70"
     >
-      <div
-        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border-subtle bg-surface p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="p-6">
         <div className="flex items-start justify-between">
-          <h2 className="text-lg font-semibold">Rubric v1.0</h2>
-          <button onClick={onClose} className="text-muted hover:text-foreground" aria-label="Close">
+          <h2 id={labelId} className="text-lg font-semibold">Rubric v1.0</h2>
+          <button onClick={() => dialogRef.current?.close()} className="text-muted hover:text-foreground" aria-label="Close">
             ✕
           </button>
         </div>
@@ -855,7 +937,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
           folded to ASCII). A citation that fails this check is never rendered.
         </p>
       </div>
-    </div>
+    </dialog>
   );
 }
 

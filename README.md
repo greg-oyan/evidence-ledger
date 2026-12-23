@@ -6,6 +6,52 @@ Greg Oyan’s document review prototype pairs claims with supporting passages an
 
 Start with one claim and read the quoted passage in context. Even an exact quotation can leave part of a claim unsupported.
 
+## Reviewing a document
+
+Evidence Ledger is for reviewers who need to decide whether to approve a proposal,
+pitch deck, or investment memo. Paste the document to get a claim-by-claim report
+with rubric scores, verified passages, and gaps worth asking about.
+
+![Evidence Ledger homepage on desktop](docs/screenshot.png)
+
+## Run locally
+
+Use Node.js 24, as in CI:
+
+```bash
+npm ci
+npm run dev
+```
+
+Open <http://localhost:3000> and select **Watch the free demo**. It replays a
+labeled synthetic sample without an Anthropic or Stripe key and costs nothing.
+Live checkout and audits require `STRIPE_SECRET_KEY` and `ANTHROPIC_API_KEY`,
+respectively, in the server environment (or in a gitignored `.env.local`).
+Leave them unset for demo-only use. Live audits incur Anthropic usage charges;
+self-hosting the demo on an existing machine has no required monthly service fee.
+
+To run the no-key checks used by CI:
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm test
+npm run build
+npx playwright install chromium
+npx playwright test
+```
+
+## Limits and export
+
+- The audit reviews only the pasted text, up to 60,000 characters and subject to the
+  audit token budget. It does not check claims against outside sources or prove
+  that a claim is false. Read each quoted passage in context before deciding.
+- Documents and ledgers are not stored on the server. Checkout recovery uses
+  browser-tab session storage. Live audits send the document to Anthropic.
+- Select **Download report (JSON)** to keep a local copy of the completed report,
+  including claim text and excerpts. The download is generated in the browser.
+- An already loaded demo can replay offline; checkout and live audits need a connection.
+
 ## Getting Started
 
 First, run the development server:
