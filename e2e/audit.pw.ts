@@ -67,6 +67,120 @@ test("pastes a document, returns from checkout, and renders the audit report", a
   await expect(page.getByText(`“${firstClaim.sourceSentence}”`, { exact: true }).first()).toBeVisible();
 });
 
+test("reviews claim dependencies, links model cells, and ranks spreadsheet stress inputs", async ({ page }) => {
+  const document = pastedDocument + "Synthetic model-link exercise: the model reports 6.75.";
+  await stubPaidAudit(page, undefined, document);
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Audit a document" }).fill(document);
+  await page.getByRole("button", { name: /^Audit —/ }).click();
+  await expect(page.getByRole("heading", { name: "Decision risk summary" })).toBeVisible();
+
+  const map = page.locator("details").filter({ has: page.getByText("Assumption map", { exact: true }) });
+  await map.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await map.getByLabel("If this claim is wrong").selectOption("c6");
+  await expect(map.getByText(/downstream claims? to revisit/)).toBeVisible();
+  await map.getByLabel("Add a dependent claim").selectOption("c5");
+  await map.getByRole("button", { name: "Add link", exact: true }).click();
+  await expect(map.getByRole("button", { name: "Remove link from claim 7 to claim 13" })).toBeVisible();
+  await map.getByRole("button", { name: "Remove link from claim 7 to claim 13" }).click();
+  await expect(map.getByRole("button", { name: "Remove link from claim 7 to claim 13" })).toBeHidden();
+
+  const spreadsheet = page.locator("details").filter({ has: page.getByText("Spreadsheet link and stress test", { exact: true }) }).first();
+  await spreadsheet.locator("summary").first().click();
+  await spreadsheet.getByLabel("Choose a spreadsheet model (.xlsx)").setInputFiles("src/lib/fixtures/excel-formula-eval.xlsx");
+  await expect(spreadsheet.getByText("4 numeric or formula cells; 1 formula.", { exact: false })).toBeVisible();
+  const figures = spreadsheet.getByLabel("Document figure");
+  await figures.selectOption({ label: (await figures.getByRole("option", { name: /^6\.75 —/ }).textContent())! });
+  const intended = spreadsheet.getByLabel("Intended model cell");
+  await intended.selectOption("SHEET1!D1");
+  await expect(spreadsheet.getByText("matches Excel cache.", { exact: false }).first()).toBeVisible();
+  await intended.selectOption("SHEET1!A1");
+  await expect(spreadsheet.getByText("Mismatch:", { exact: true })).toBeVisible();
+  await expect(spreadsheet.getByText("Hardcoded value.", { exact: false })).toBeVisible();
+  await intended.selectOption("SHEET1!D1");
+
+  await spreadsheet.getByLabel("Conclusion cell").selectOption("SHEET1!D1");
+  await spreadsheet.getByLabel("Threshold").fill("6");
+  await spreadsheet.getByLabel(/Add an input range/).selectOption("SHEET1!A1");
+  await spreadsheet.getByLabel("Sheet1!A1 minimum").fill("0");
+  await spreadsheet.getByLabel("Sheet1!A1 maximum").fill("0");
+  await spreadsheet.getByRole("button", { name: "Run stress test" }).click();
+  await expect(spreadsheet.getByText("Sheet1!A1: 3,000/3,000 valid trials flipped")).toBeVisible();
+  await checkAccessibility(page);
+
+  const screenshotDir = process.env.EVIDENCE_LEDGER_PHASE3_SCREENSHOTS;
+  if (screenshotDir) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 1400 : 1040 });
+      await spreadsheet.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: screenshotDir + "/spreadsheet-" + width + ".png" });
+    }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 1250 : 1000 });
+      await map.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: screenshotDir + "/assumption-map-" + width + ".png" });
+    }
+  }
+});
+
+test("outside evidence is off by default and only opt-in searches show a checked source chain", async ({ page, request }) => {
+  const baseline = await request.get("/api/outside-evidence");
+  expect(await baseline.json()).toEqual({ enabled: false });
+  await stubPaidAudit(page);
+  const requests: unknown[] = [];
+  const source = { title: "Synthetic public article", url: "https://en.wikipedia.org/?curid=123",
+    passage: "Synthetic test passage: the first route is open to public foot traffic.", links: ["Synthetic linked article"] };
+  let enabled = false;
+  await page.route("**/api/outside-evidence", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { enabled } });
+    const payload = route.request().postDataJSON();
+    requests.push(payload);
+    return route.fulfill({ json: { leads: payload.query === "synthetic route" ? [source] :
+      payload.title ? [{ ...source, title: payload.title, url: "https://en.wikipedia.org/?curid=456", links: [] }] : [] } });
+  });
+  const panel = page.locator("details").filter({ has: page.getByText("Outside evidence", { exact: true }) });
+  await page.goto("/");
+  await submitDocument(page);
+  await panel.locator("summary").click();
+  await expect(panel.getByText("Outside evidence is off on this deployment.")).toBeVisible();
+  expect(requests).toEqual([]);
+
+  enabled = true;
+  await page.goto("/");
+  await submitDocument(page);
+  await panel.locator("summary").click();
+  const checkbox = panel.getByRole("checkbox");
+  await expect(checkbox).not.toBeChecked();
+  await expect(panel.getByRole("button", { name: "Search Wikipedia" })).toBeHidden();
+  await checkbox.check();
+  await panel.getByLabel("Claim to trace").selectOption("c1");
+  const search = panel.getByRole("button", { name: "Search Wikipedia" });
+  await panel.getByLabel("Public search terms").fill("synthetic route");
+  await search.click();
+  await expect(panel.getByText(source.passage)).toBeVisible();
+  await panel.getByLabel("Relationship of Synthetic public article to the claim").selectOption("directly supports");
+  await panel.getByLabel("Follow a link from Synthetic public article").selectOption("Synthetic linked article");
+  await expect(panel.getByRole("link", { name: "Synthetic linked article" })).toBeVisible();
+  await panel.getByLabel("Relationship of Synthetic linked article to the claim").selectOption("contradicts");
+  await panel.getByLabel("Public search terms").fill("no matching public term");
+  await search.click();
+  await expect(panel.getByText("not found in these searches")).toBeVisible();
+  expect(requests).toEqual([{ query: "synthetic route" }, { title: "Synthetic linked article" }, { query: "no matching public term" }]);
+  await checkAccessibility(page);
+  const screenshotDir = process.env.EVIDENCE_LEDGER_PHASE3_SCREENSHOTS;
+  if (screenshotDir) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await panel.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: screenshotDir + "/outside-evidence-" + width + ".png" });
+    }
+  }
+  await checkbox.uncheck();
+  await expect(panel.getByText(source.passage)).toHaveCount(0);
+  await expect(panel.getByText(/nobody has studied this/i)).toHaveCount(0);
+});
+
 async function checkAccessibility(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.filter(({ impact }) => impact === "serious" || impact === "critical")).toEqual([]);

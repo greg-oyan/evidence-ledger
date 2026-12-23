@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import AssumptionMap from "./AssumptionMap";
+import OutsideEvidence from "./OutsideEvidence";
+import SpreadsheetLink from "./SpreadsheetLink";
 import { BACKGROUND_JOB_KEY, clearBackgroundJobId, waitForNextJobPoll, withBackgroundJobLock } from "@/lib/backgroundJobClient";
 import { BACKGROUND_JOB_THRESHOLD_CHARS, MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
@@ -1159,6 +1162,9 @@ export default function Home() {
               </tbody>
             </table>
           </section>
+          <AssumptionMap claims={report.claims} document={reportSource?.text ?? ""} />
+          <SpreadsheetLink document={reportSource?.text ?? ""} />
+          <OutsideEvidence claims={report.claims} offline={!online} />
           <section aria-labelledby="draft-comparison" className="mt-6 rounded-lg border border-border-subtle bg-surface p-4">
             <h2 id="draft-comparison" className="text-sm font-semibold text-primary">What changed since the last draft?</h2>
             <p className="mt-2 text-sm text-muted">
