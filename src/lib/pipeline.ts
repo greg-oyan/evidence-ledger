@@ -54,6 +54,15 @@ export class PipelineError extends Error {
   }
 }
 
+export class BudgetExceededError extends PipelineError {
+  constructor(message: string, pass: number) {
+    super(message, pass);
+    this.name = "BudgetExceededError";
+  }
+}
+
+export type AuditBudget = { tokensUsed: number };
+
 export type ProgressCallback = (event: {
   pass: number;
   name: string;
@@ -111,7 +120,7 @@ const DEFAULT_AUDIT_MODEL: AuditModel = {
 export function assertAuditPreflight(document: string): void {
   const estimatedInputTokens = estimateAuditInputTokens(document.length);
   if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
-    throw new PipelineError(
+    throw new BudgetExceededError(
       `This document is too large to audit within the ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (estimated ${estimatedInputTokens.toLocaleString()} input tokens across seven passes). Please shorten the document.`,
       0,
     );
@@ -122,6 +131,7 @@ export async function runAudit(
   document: string,
   onProgress: ProgressCallback,
   model: AuditModel = DEFAULT_AUDIT_MODEL,
+  budget: AuditBudget = { tokensUsed: 0 },
 ): Promise<LedgerReport> {
   const started = Date.now();
 
@@ -147,12 +157,6 @@ export async function runAudit(
     warnings.push(message);
     console.warn(`[evidence-ledger] ${message}`);
   };
-
-  const usedTokens = (): number =>
-    usage.inputTokens +
-    usage.outputTokens +
-    usage.cacheCreationTokens +
-    usage.cacheReadTokens;
 
   async function callModel(instruction: string, pass: number): Promise<string> {
     // The document is a stable prefix (identical system prompt + document
@@ -191,11 +195,11 @@ export async function runAudit(
     }
 
     const maxTokens = maxOutputTokensWithinBudget({
-      tokensUsed: usedTokens(),
+      tokensUsed: budget.tokensUsed,
       countedInputTokens,
     });
     if (maxTokens < 1) {
-      throw new PipelineError(
+      throw new BudgetExceededError(
         `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget before pass ${pass} could start. No additional model call was made.`,
         pass,
       );
@@ -216,6 +220,8 @@ export async function runAudit(
     usage.outputTokens += response.usage.output_tokens;
     usage.cacheCreationTokens += response.usage.cache_creation_input_tokens ?? 0;
     usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
+    budget.tokensUsed += response.usage.input_tokens + response.usage.output_tokens +
+      (response.usage.cache_creation_input_tokens ?? 0) + (response.usage.cache_read_input_tokens ?? 0);
     const pu = passUsage.get(pass) ?? {
       input: 0,
       output: 0,
@@ -228,20 +234,17 @@ export async function runAudit(
     pu.cacheRead += response.usage.cache_read_input_tokens ?? 0;
     passUsage.set(pass, pu);
     // Hard cap: an audit that exceeds its total token budget stops cleanly.
-    const totalSoFar = usedTokens();
-    if (totalSoFar > AUDIT_TOKEN_BUDGET) {
-      throw new PipelineError(
+    if (budget.tokensUsed > AUDIT_TOKEN_BUDGET) {
+      throw new BudgetExceededError(
         `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget and was stopped to control costs.`,
         pass,
       );
     }
     if (response.stop_reason === "max_tokens") {
-      throw new PipelineError(
-        maxTokens < MAX_TOKENS_PER_PASS
-          ? `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget during pass ${pass}.`
-          : `Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`,
-        pass,
-      );
+      if (maxTokens < MAX_TOKENS_PER_PASS) {
+        throw new BudgetExceededError(`This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget during pass ${pass}.`, pass);
+      }
+      throw new PipelineError(`Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`, pass);
     }
     const text = response.content.find((b) => b.type === "text");
     if (!text) {

@@ -29,15 +29,26 @@ describe("compareReports", () => {
     expect(diff.summary).toEqual({ previousTotal: 3, currentTotal: 3, added: 1, removed: 1, changed: 1, statusChanged: 1 });
   });
 
-  it("matches by text before taking ID fallbacks and handles duplicate text one-to-one", () => {
+  it("matches strictly by wording and handles duplicate text one-to-one", () => {
     const previous = input([claim("1", "Existing"), claim("2", "Repeated"), claim("3", "Repeated"), claim("4", "Old wording")]);
     const current = input([claim("new", "New item"), claim("2", "Existing"), claim("3", "Repeated"), claim("4", "New wording")]);
     const diff = compareReports(previous, current);
     expect(diff.unchangedCount).toBe(2);
-    expect(diff.added.map((c) => c.text)).toEqual(["New item"]);
-    expect(diff.removed.map((c) => c.text)).toEqual(["Repeated"]);
-    expect(diff.changed.map((change) => [change.previous.text, change.current.text])).toEqual([["Old wording", "New wording"]]);
+    expect(diff.added.map((c) => c.text)).toEqual(["New item", "New wording"]);
+    expect(diff.removed.map((c) => c.text)).toEqual(["Repeated", "Old wording"]);
+    expect(diff.changed).toEqual([]);
     expect(diff.summary.statusChanged).toBe(0);
+  });
+
+  it("flags evidence-only changes, but ignores citation formatting, order, and duplicates", () => {
+    const prior = { ...claim("C1", "A claim"), supportPassages: ["“First” passage.", "Second passage."] };
+    const reworded = { ...prior, supportPassages: ["Second passage.", '"First"\npassage.', "Second passage."] };
+    expect(compareReports(input([prior]), input([reworded])).unchangedCount).toBe(1);
+    for (const supportPassages of [["New evidence."], []]) {
+      const diff = compareReports(input([prior]), input([{ ...prior, supportPassages }]));
+      expect(diff.summary).toMatchObject({ changed: 1, statusChanged: 0 });
+      expect(diff.changed).toMatchObject([{ evidenceChanged: true, currentStatus: prior.status, previousStatus: prior.status }]);
+    }
   });
 
   it("reports score-only changes and empty reports", () => {

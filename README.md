@@ -72,9 +72,10 @@ npx playwright test
 ## Paid audit retry and background jobs
 
 - Each verified payment covers one audit, with one automatic retry if the first
-  attempt fails. After two failures, the app asks Stripe for a refund using the
-  same refund idempotency key for that payment. If Stripe cannot accept the refund,
-  keep the receipt and contact the site operator rather than paying again.
+  attempt fails and the token budget allows it. Both attempts share one budget.
+  When the budget runs out or the retry fails, the app asks Stripe for a refund
+  using the same refund idempotency key for that payment. If Stripe cannot accept
+  the refund, keep the receipt and contact the site operator rather than paying again.
 - Background jobs are off by default. Set `EVIDENCE_LEDGER_BACKGROUND_JOBS=1`
   on a single, continuously running Node.js instance (for example, `npm run
   build` then `npm run start` on an existing machine, with no added monthly

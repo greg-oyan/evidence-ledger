@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BACKGROUND_JOB_KEY, clearBackgroundJobId, withBackgroundJobLock } from "@/lib/backgroundJobClient";
 import { BACKGROUND_JOB_THRESHOLD_CHARS, MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import type { PublicAuditJob } from "@/lib/jobs";
@@ -42,7 +43,6 @@ const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
 const PENDING_DOC_KEY = "el-pending-document";
 const PENDING_SESSION_KEY = "el-pending-session";
 const CHECKOUT_RETURN_KEY = "el-checkout-return";
-const BACKGROUND_JOB_KEY = "el-background-job";
 
 type AuditSource = { text: string; segments: SourceSegment[] };
 type UploadDetails = Pick<ParsedDocument, "fileName" | "format" | "warnings">;
@@ -99,10 +99,9 @@ function readBackgroundJobId(): string | null {
   try { return localStorage.getItem(BACKGROUND_JOB_KEY); } catch { return null; }
 }
 
-function storeBackgroundJobId(id: string | null): boolean {
+function storeBackgroundJobId(id: string): boolean {
   try {
-    if (id) localStorage.setItem(BACKGROUND_JOB_KEY, id);
-    else localStorage.removeItem(BACKGROUND_JOB_KEY);
+    localStorage.setItem(BACKGROUND_JOB_KEY, id);
     return true;
   } catch {
     return false;
@@ -168,6 +167,7 @@ export default function Home() {
   const lastCompletedReportRef = useRef<LedgerReport | null>(null);
   const dataControllerRef = useRef<AbortController | null>(null);
   const activeJobRef = useRef<string | null>(null);
+  const heldJobRef = useRef<string | null>(null);
   const knownJobIdsRef = useRef(new Set<string>());
   useEffect(() => () => checkoutCleanupRef.current?.(), []);
 
@@ -279,8 +279,6 @@ export default function Home() {
 
   function deleteMyData() {
     const jobIds = new Set(knownJobIdsRef.current);
-    const storedJobId = readBackgroundJobId();
-    if (storedJobId) jobIds.add(storedJobId);
     knownJobIdsRef.current.clear();
     dataControllerRef.current?.abort();
     dataControllerRef.current = null;
@@ -298,8 +296,8 @@ export default function Home() {
     setPreviousReport(null);
     setIsDemoResult(false);
     setPendingSessionId(null);
-    trackBackgroundJob(null);
-    storeBackgroundJobId(null);
+    activeJobRef.current = null;
+    setActiveJobId(null);
     setUploadCheckoutOpen(false);
     setUploading(false);
     setComparing(false);
@@ -308,10 +306,14 @@ export default function Home() {
     setPhase("idle");
     setDeletionNotice("Your document, reports, and checkout recovery data were cleared from this tab. Downloaded files and payments were not changed.");
     if (jobIds.size) {
-      void Promise.all(Array.from(jobIds, (jobId) =>
-        fetch(jobUrl(jobId), { method: "DELETE", keepalive: true }))).then((responses) => {
-        if (responses.some((response) => !response.ok)) throw new Error();
-      }).catch(() => {
+      void Promise.all(Array.from(jobIds, (jobId) => {
+        const purge = async () => {
+          forgetBackgroundJobId(jobId);
+          const response = await fetch(jobUrl(jobId), { method: "DELETE", keepalive: true });
+          if (!response.ok) throw new Error();
+        };
+        return heldJobRef.current === jobId ? purge() : withBackgroundJobLock(jobId, purge);
+      })).catch(() => {
         setDeletionNotice((current) => current ? `${current} We couldn't confirm deletion of the server's temporary job record; it expires automatically.` : current);
       });
     }
@@ -526,7 +528,24 @@ export default function Home() {
       knownJobIdsRef.current.add(id);
       return storeBackgroundJobId(id);
     }
-    return readBackgroundJobId() !== previous || storeBackgroundJobId(null);
+    if (previous) forgetBackgroundJobId(previous);
+    return true;
+  }
+
+  function forgetBackgroundJobId(id: string) {
+    try { clearBackgroundJobId(localStorage, id); } catch { /* Storage may be blocked. */ }
+  }
+
+  function followBackgroundJob(id: string, signal: AbortSignal, run: () => Promise<void>) {
+    return withBackgroundJobLock(id, async () => {
+      if (signal.aborted) return;
+      heldJobRef.current = id;
+      try {
+        await run();
+      } finally {
+        if (heldJobRef.current === id) heldJobRef.current = null;
+      }
+    });
   }
 
   function clearPaymentRecovery() {
@@ -578,14 +597,20 @@ export default function Home() {
     if (runningRef.current) return;
     const signal = dataSignal();
     runningRef.current = true;
-    resetRun();
-    trackBackgroundJob(id);
-    clearPaymentRecovery();
-    setIsDemoResult(false);
-    setResumedJob(true);
-    setPhase("running");
     try {
-      await pollBackgroundJob(id, null, signal);
+      await followBackgroundJob(id, signal, async () => {
+        resetRun();
+        trackBackgroundJob(id);
+        clearPaymentRecovery();
+        setIsDemoResult(false);
+        setResumedJob(true);
+        setPhase("running");
+        await pollBackgroundJob(id, null, signal);
+      });
+    } catch {
+      if (signal.aborted) return;
+      setError("We couldn't reconnect to this background audit. Do not pay again.");
+      setPhase("error");
     } finally {
       if (!signal.aborted) runningRef.current = false;
     }
@@ -619,15 +644,22 @@ export default function Home() {
           backgroundUnavailable?: boolean; message?: string; canRetryPayment?: boolean;
         };
         if (signal.aborted) {
-          if (background.ok && job.jobId) void fetch(jobUrl(job.jobId), { method: "DELETE", keepalive: true }).catch(() => {});
+          if (background.status === 202 && job.jobId) void fetch(jobUrl(job.jobId), { method: "DELETE", keepalive: true }).catch(() => {});
           return;
         }
         if (background.ok && job.jobId) {
-          const stored = trackBackgroundJob(job.jobId);
+          const jobId = job.jobId;
           clearPaymentRecovery();
-          setNotice(stored ? "Background audit started. You can close this tab and return within 30 minutes."
-            : "Background audit started. Browser storage is unavailable, so keep this tab open to see the result.");
-          await pollBackgroundJob(job.jobId, source, signal);
+          const followed = await followBackgroundJob(jobId, signal, async () => {
+            const stored = trackBackgroundJob(jobId);
+            setNotice(stored ? "Background audit started. You can close this tab and return within 30 minutes."
+              : "Background audit started. Browser storage is unavailable, so keep this tab open to see the result.");
+            await pollBackgroundJob(jobId, source, signal);
+          });
+          if (!followed && !signal.aborted) {
+            setError("This background audit is open in another tab. Do not pay again.");
+            setPhase("error");
+          }
           return;
         }
         if (!(background.status === 503 && job.backgroundUnavailable)) {
@@ -1199,12 +1231,13 @@ function DraftChanges({ diff }: { diff: ReportDiff }) {
         <div>
           <h3 className="font-semibold">Changed claims</h3>
           <ul className="mt-1 space-y-2">
-            {changed.map(({ previous, current, previousStatus, currentStatus, previousScore, currentScore }, index) => (
+            {changed.map(({ previous, current, previousStatus, currentStatus, previousScore, currentScore, evidenceChanged }, index) => (
               <li key={`${current.id}-${index}`} className="break-words rounded border border-border-subtle p-3">
                 <p className="font-medium">{current.text}</p>
                 {previous.text !== current.text && <p className="text-muted">Previous wording: {previous.text}</p>}
                 {previous.type !== current.type && <p>Category: {previous.type} → {current.type}</p>}
                 <p>Status: {previousStatus === currentStatus ? currentStatus : `${previousStatus} → ${currentStatus}`}</p>
+                {evidenceChanged && <p>Verified evidence changed.</p>}
                 {previousScore !== currentScore && (
                   <>
                     <p className="text-muted">Previous rubric score: {previousScore}</p>

@@ -5,6 +5,7 @@ import { POST as postJob } from "../../app/api/jobs/route";
 import fixture from "../fixtures/sample-audit.json";
 import { AuditJobStore, JOB_TTL_MS, makeAuditJob, publicAuditJob, runJobWithRetryAndRefund } from "../jobs";
 import { documentHash } from "../payment";
+import { BudgetExceededError } from "../pipeline";
 import type { LedgerReport } from "../schemas";
 import { refundPaymentIntent, verifyAndConsumePaidSession } from "../stripeServer";
 
@@ -15,9 +16,9 @@ const mocks = vi.hoisted(() => ({
   refund: vi.fn(),
 }));
 
-vi.mock("../pipeline", () => ({
+vi.mock("../pipeline", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../pipeline")>(),
   assertAuditPreflight: vi.fn(),
-  PipelineError: class extends Error {},
   runAudit: mocks.runAudit,
 }));
 
@@ -111,9 +112,13 @@ describe("runJobWithRetryAndRefund", () => {
     const job = makeJob();
     const refund = vi.fn();
     const run = vi.fn()
-      .mockRejectedValueOnce(new Error("first attempt"))
-      .mockImplementationOnce(async (_text, progress) => {
+      .mockImplementationOnce(async (_text, _progress, budget) => {
+        budget.tokensUsed = 42;
+        throw new Error("first attempt");
+      })
+      .mockImplementationOnce(async (_text, progress, budget) => {
         expect(job).toMatchObject({ status: "retrying", attempt: 2, currentPass: 0 });
+        expect(budget.tokensUsed).toBe(42);
         progress({ pass: 3, name: "Search", state: "start" });
         return report;
       });
@@ -122,6 +127,18 @@ describe("runJobWithRetryAndRefund", () => {
     await runJobWithRetryAndRefund(job, document, { runAudit: run, refundPaymentIntent: refund });
     expect(run).toHaveBeenCalledTimes(2);
     expect(refund).not.toHaveBeenCalled();
+  });
+
+  it("refunds immediately after budget exhaustion without starting attempt two", async () => {
+    const job = makeJob();
+    const run = vi.fn().mockRejectedValue(new BudgetExceededError("Budget reached", 2));
+    const refund = vi.fn().mockResolvedValue({ refunded: true, refundId: "re_test" });
+    const onRetry = vi.fn();
+    await runJobWithRetryAndRefund(job, document, { runAudit: run, refundPaymentIntent: refund, onRetry });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+    expect(refund).toHaveBeenCalledExactlyOnceWith(paymentIntentId, checkoutSessionId);
+    expect(job).toMatchObject({ status: "failed_refunded", attempt: 1, refundId: "re_test", error: expect.stringContaining("token budget") });
   });
 
   it("refunds the verified intent exactly once after two failures", async () => {
@@ -169,6 +186,18 @@ describe("paid audit routes with mocked Stripe", () => {
       { type: "retry" }, { type: "error", canRetryPayment: false, message: expect.stringContaining("Stripe accepted an automatic refund") },
     ]);
     expect(mocks.runAudit).toHaveBeenCalledTimes(2);
+    expect(mocks.refund).toHaveBeenCalledTimes(1);
+  });
+
+  it("streams a budget refund as a terminal error with no retry event", async () => {
+    mockPayment();
+    mocks.runAudit.mockRejectedValue(new BudgetExceededError("Budget reached", 2));
+    mocks.refund.mockResolvedValue({ id: "re_test", status: "succeeded" });
+    const stream = await postAudit(jobRequest());
+    expect(JSON.parse(await stream.text())).toEqual({
+      type: "error", canRetryPayment: false, message: expect.stringContaining("token budget"),
+    });
+    expect(mocks.runAudit).toHaveBeenCalledTimes(1);
     expect(mocks.refund).toHaveBeenCalledTimes(1);
   });
 

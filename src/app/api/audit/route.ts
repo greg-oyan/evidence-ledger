@@ -54,7 +54,8 @@ export async function POST(request: Request) {
       };
       try {
         await runJobWithRetryAndRefund(job, document, {
-          runAudit, refundPaymentIntent,
+          runAudit: (text, progress, budget) => runAudit(text, progress, undefined, budget),
+          refundPaymentIntent,
           onProgress: (event) => send({ type: "pass", ...event }),
           onRetry: () => send({ type: "retry" }),
           keepReport: () => !disconnected,

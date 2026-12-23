@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import JSZip from "jszip";
 import { getDocumentProxy } from "unpdf";
+import { MAX_DOCUMENT_CHARS } from "./config";
 import { buildPlainTextSegments, type ParsedDocument, type SourceSegment } from "./sourceSegments";
 
 export { buildPlainTextSegments, findCitationInSegments } from "./sourceSegments";
@@ -19,11 +20,38 @@ const xmlParser = new XMLParser({
 });
 const maxXmlBytes = 32 * 1024 * 1024;
 
+export class ExtractedTextLimitError extends Error {
+  constructor() {
+    super(`The extracted text exceeds the ${MAX_DOCUMENT_CHARS.toLocaleString()}-character limit. Shorten the document and try again.`);
+  }
+}
+
+function textLimit(limit = MAX_DOCUMENT_CHARS) {
+  let length = 0;
+  return (characters: number) => {
+    length += characters;
+    if (length > limit) throw new ExtractedTextLimitError();
+  };
+}
+
+function segmentCollector() {
+  const segments: Segment[] = [];
+  const count = textLimit();
+  return {
+    segments,
+    add(part: Segment) {
+      count(part.text.length + (segments.length ? 2 : 0));
+      segments.push(part);
+    },
+  };
+}
+
 async function openOfficeFile(buffer: Uint8Array) {
   const zip = await JSZip.loadAsync(buffer);
   let remaining = maxXmlBytes;
   return {
     paths: Object.keys(zip.files),
+    has(path: string) { return Boolean(zip.file(path)); },
     async read(path: string, optional = false): Promise<XmlNode[]> {
       const entry = zip.file(path);
       if (!entry && optional) return [];
@@ -81,13 +109,19 @@ function labeled(kind: "page" | "slide" | "paragraph", number: number, text: str
 
 async function parsePdf(buffer: Uint8Array): Promise<Segment[]> {
   const pdf = await getDocumentProxy(new Uint8Array(buffer), { verbosity: 0 });
-  const segments: Segment[] = [];
+  const { segments, add } = segmentCollector();
   try {
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const { items } = await page.getTextContent();
-      const text = items.map((item) => "str" in item ? item.str + (item.hasEOL ? "\n" : "") : "").join("");
-      segments.push(labeled("page", i, text.trim()));
+      const count = textLimit(MAX_DOCUMENT_CHARS + 1024);
+      let text = "";
+      for (const item of items) {
+        if (!("str" in item)) continue;
+        count(item.str.length + Number(item.hasEOL));
+        text += item.str + (item.hasEOL ? "\n" : "");
+      }
+      add(labeled("page", i, text.trim()));
       page.cleanup();
     }
   } finally {
@@ -100,6 +134,11 @@ async function parseWord(office: Awaited<ReturnType<typeof openOfficeFile>>): Pr
   const xml = await office.read("word/document.xml");
   const paragraphs: string[] = [];
   const pages = [""];
+  const count = textLimit(MAX_DOCUMENT_CHARS + 1024);
+  function pageBreak() {
+    count(2);
+    pages.push("");
+  }
   function* read(nodes: XmlNode[]): Generator<string | null> {
     for (const node of nodes) {
       const name = tag(node).split(":").at(-1);
@@ -116,22 +155,25 @@ async function parseWord(office: Awaited<ReturnType<typeof openOfficeFile>>): Pr
     const properties = Array.from(elements(children(paragraph), "pPr"))[0];
     if (properties && Array.from(elements(children(properties), "pageBreakBefore")).some((node) =>
       !["0", "false", "off"].includes(attributes(node)["w:val"] ?? attributes(node).val))) {
-      if (pages.at(-1)?.trim()) pages.push("");
+      if (pages.at(-1)?.trim()) pageBreak();
     }
     let text = "";
     for (const part of read(children(paragraph))) {
-      if (part === null) pages.push("");
+      if (part === null) pageBreak();
       else {
+        count(part.length);
         text += part;
         pages[pages.length - 1] += part;
       }
     }
+    count(1);
     pages[pages.length - 1] += "\n";
-    paragraphs.push(text);
+    if (text.trim()) paragraphs.push(text);
   }
-  return pages.length > 1
-    ? pages.map((text, i) => labeled("page", i + 1, text.trim()))
-    : paragraphs.filter((text) => text.trim()).map((text, i) => labeled("paragraph", i + 1, text));
+  const { segments, add } = segmentCollector();
+  if (pages.length > 1) pages.forEach((text, i) => add(labeled("page", i + 1, text.trim())));
+  else paragraphs.forEach((text, i) => add(labeled("paragraph", i + 1, text)));
+  return segments;
 }
 
 function numberedParts(paths: string[], pattern: RegExp) {
@@ -141,12 +183,57 @@ function numberedParts(paths: string[], pattern: RegExp) {
   }).sort((a, b) => a.number - b.number);
 }
 
+function relationshipId(node: XmlNode): string | undefined {
+  return Object.entries(attributes(node)).find(([key]) => key.endsWith(":id"))?.[1];
+}
+
+async function* slideParts(office: Awaited<ReturnType<typeof openOfficeFile>>) {
+  const presentation = "ppt/presentation.xml";
+  const relationships = "ppt/_rels/presentation.xml.rels";
+  if (!office.has(presentation) || !office.has(relationships)) {
+    yield* numberedParts(office.paths, /^ppt\/slides\/slide(\d+)\.xml$/);
+    return;
+  }
+  const targets = new Map<string, string>();
+  for (const node of elements(await office.read(relationships), "Relationship")) {
+    const { Id, Target, Type, TargetMode } = attributes(node);
+    if (Id && Target && (!Type || Type.endsWith("/slide")) && TargetMode !== "External") {
+      targets.set(Id, Target.startsWith("/") ? Target.slice(1) : posix.join("ppt", Target));
+    }
+  }
+  let number = 0;
+  for (const list of elements(await office.read(presentation), "sldIdLst")) {
+    for (const slide of elements(children(list), "sldId")) {
+      const path = targets.get(relationshipId(slide) ?? "");
+      if (!path || !/^ppt\/slides\/[^/]+\.xml$/.test(path)) throw new Error("Missing PowerPoint slide relationship.");
+      yield { path, number: ++number };
+    }
+  }
+}
+
 async function parseSlides(office: Awaited<ReturnType<typeof openOfficeFile>>): Promise<Segment[]> {
-  const segments: Segment[] = [];
-  for (const { path, number } of numberedParts(office.paths, /^ppt\/slides\/slide(\d+)\.xml$/)) {
+  function* slideText(nodes: XmlNode[]): Generator<string> {
+    for (const node of nodes) {
+      const name = tag(node).split(":").at(-1);
+      if (name === "t") yield textContent(node);
+      else if (name === "br") yield "\n";
+      else yield* slideText(children(node));
+    }
+  }
+  const { segments, add } = segmentCollector();
+  for await (const { path, number } of slideParts(office)) {
     const xml = await office.read(path);
-    const text = Array.from(elements(xml, "p"), (p) => collectedText(children(p), "t")).join("\n").trim();
-    segments.push(labeled("slide", number, text));
+    const count = textLimit(MAX_DOCUMENT_CHARS + 1024);
+    let text = "";
+    for (const paragraph of elements(xml, "p")) {
+      for (const part of slideText(children(paragraph))) {
+        count(part.length);
+        text += part;
+      }
+      count(1);
+      text += "\n";
+    }
+    add(labeled("slide", number, text.trim()));
   }
   return segments;
 }
@@ -168,11 +255,13 @@ async function parseWorkbook(office: Awaited<ReturnType<typeof openOfficeFile>>)
     return [Id, Target?.startsWith("/") ? Target.slice(1) : posix.join("xl", Target ?? "")];
   }));
   const worksheetPaths = numberedParts(office.paths, /^xl\/worksheets\/sheet(\d+)\.xml$/);
-  const segments: Segment[] = [];
-  for (const [index, sheet] of Array.from(elements(workbook, "sheet")).entries()) {
+  const { segments, add } = segmentCollector();
+  let index = 0;
+  for (const sheet of elements(workbook, "sheet")) {
     const attrs = attributes(sheet);
-    const relationship = Object.entries(attrs).find(([key]) => key.endsWith(":id"))?.[1];
-    const path = relationship && targets.size ? targets.get(relationship) : worksheetPaths[index]?.path;
+    const relationship = relationshipId(sheet);
+    const fallbackPath = worksheetPaths[index++]?.path;
+    const path = relationship && targets.size ? targets.get(relationship) : fallbackPath;
     if (!path || !/^xl\/worksheets\/[^/]+\.xml$/.test(path) || !attrs.name) continue;
     for (const cell of elements(await office.read(path), "c")) {
       const { r, t } = attributes(cell);
@@ -181,7 +270,7 @@ async function parseWorkbook(office: Awaited<ReturnType<typeof openOfficeFile>>)
         : t === "inlineStr" ? Array.from(elements(children(cell), "is"), (node) => spreadsheetText(children(node))).join("")
         : t === "b" ? value === "1" ? "TRUE" : value === "0" ? "FALSE" : ""
         : value;
-      if (r && text.trim()) segments.push({ kind: "cell", label: `${attrs.name}!${r}`, text });
+      if (r && text.trim()) add({ kind: "cell", label: `${attrs.name}!${r}`, text });
     }
   }
   return segments;
@@ -195,6 +284,7 @@ export async function parseDocumentBuffer(buffer: Uint8Array, fileName: string):
   const format = extension as ParsedDocument["format"];
   if (format === "txt") {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    textLimit()(text.length);
     return { fileName, format, text, segments: buildPlainTextSegments(text), warnings: [] };
   }
   let parts: Segment[];

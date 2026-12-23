@@ -33,7 +33,9 @@ export async function POST(request: Request) {
     if (created) {
       queueMicrotask(() => {
         void runJobWithRetryAndRefund(job, document, {
-          runAudit, refundPaymentIntent, keepReport: () => auditJobs.getJob(job.jobId) === job,
+          runAudit: (text, progress, budget) => runAudit(text, progress, undefined, budget),
+          refundPaymentIntent,
+          keepReport: () => auditJobs.getJob(job.jobId) === job,
         }).catch(() => console.error("[evidence-ledger] unexpected background audit failure."));
       });
     }

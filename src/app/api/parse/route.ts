@@ -1,5 +1,4 @@
-import { MAX_DOCUMENT_CHARS } from "@/lib/config";
-import { parseDocumentBuffer } from "@/lib/documentParser";
+import { ExtractedTextLimitError, parseDocumentBuffer } from "@/lib/documentParser";
 
 export const runtime = "nodejs";
 
@@ -48,11 +47,9 @@ export async function POST(request: Request) {
     if (!document.text.trim()) {
       return json({ message: "No readable text was found. For a scanned PDF, upload a text-searchable copy or paste the text." }, 400);
     }
-    if (document.text.length > MAX_DOCUMENT_CHARS) {
-      return json({ message: `The extracted text exceeds the ${MAX_DOCUMENT_CHARS.toLocaleString()}-character limit. Shorten the document and try again.` }, 400);
-    }
     return json(document, 200);
-  } catch {
+  } catch (error) {
+    if (error instanceof ExtractedTextLimitError) return json({ message: error.message }, 400);
     return json({ message: "We couldn't read this file. Check that it opens, isn't encrypted, and uses a supported format." }, 400);
   }
 }

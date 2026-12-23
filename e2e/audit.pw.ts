@@ -250,6 +250,9 @@ test("exports reports locally and compares the last audit or an imported JSON dr
   await previous.setInputFiles({ name: "prior.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(updated)) });
   await expect(comparison).toContainText("Comparing with the imported draft.");
   await expect(comparison).toContainText("No claim changes found.");
+  const withDifferentEvidence = { ...updated, claims: [{ ...updated.claims[0], supportPassages: ["Example test passage."] }, ...updated.claims.slice(1)] };
+  await previous.setInputFiles({ name: "different-evidence.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(withDifferentEvidence)) });
+  await expect(comparison).toContainText("Verified evidence changed.");
   await checkAccessibility(page);
 });
 
@@ -317,6 +320,17 @@ test("reconnects to a long paid audit after reload using only the opaque job ID"
   expect(await page.evaluate(() => ({
     local: { ...localStorage }, document: sessionStorage.getItem("el-pending-document"), payment: sessionStorage.getItem("el-pending-session"),
   }))).toEqual({ local: { "el-background-job": jobId }, document: null, payment: null });
+  const otherTab = await page.context().newPage();
+  const otherTabJobRequests: string[] = [];
+  await otherTab.route(`**/api/jobs/${jobId}`, async (route) => {
+    otherTabJobRequests.push(route.request().method());
+    await route.fulfill(route.request().method() === "DELETE" ? { status: 204 } : { json: job });
+  });
+  await otherTab.goto("/");
+  await otherTab.getByRole("button", { name: "Delete my data" }).click();
+  expect(await otherTab.evaluate(() => localStorage.getItem("el-background-job"))).toBe(jobId);
+  expect(otherTabJobRequests).toEqual([]);
+  await otherTab.close();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Resumed background audit..." })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveValue("");

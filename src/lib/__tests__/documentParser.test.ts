@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import { MAX_DOCUMENT_CHARS } from "../config";
 import { buildPlainTextSegments, findCitationInSegments, parseDocumentBuffer } from "../documentParser";
 
 async function officeFile(files: Record<string, string>): Promise<Uint8Array> {
@@ -97,6 +98,39 @@ describe("parseDocumentBuffer", () => {
       { kind: "cell", label: "Summary & notes!C4", text: "010.25" },
       { kind: "cell", label: "Other!A1", text: "Inline." },
     ]);
+  });
+
+  it("uses the presentation order, not slide filenames or relationship order", async () => {
+    const buffer = await officeFile({
+      "ppt/presentation.xml": '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="second"/><p:sldId id="257" r:id="first"/></p:sldIdLst></p:presentation>',
+      "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="first" Target="slides/slide1.xml"/><Relationship Id="second" Target="/ppt/slides/slide2.xml"/></Relationships>',
+      "ppt/slides/slide1.xml": "<a:p><a:r><a:t>Last.</a:t></a:r></a:p>",
+      "ppt/slides/slide2.xml": "<a:p><a:r><a:t>First.</a:t></a:r></a:p>",
+      "ppt/slides/slide3.xml": "<a:p><a:r><a:t>Not in this presentation.</a:t></a:r></a:p>",
+    });
+    expect((await parseDocumentBuffer(buffer, "reordered.pptx")).segments).toMatchObject([
+      { label: "Slide 1", text: "First." }, { label: "Slide 2", text: "Last." },
+    ]);
+  });
+
+  it("preserves PowerPoint soft breaks between runs and citation offsets", async () => {
+    const buffer = await officeFile({
+      "ppt/slides/slide1.xml": "<a:p><a:r><a:t>First</a:t></a:r><a:br/><a:r><a:t>second.</a:t></a:r></a:p>",
+    });
+    const { text, segments } = await parseDocumentBuffer(buffer, "soft-break.pptx");
+    expect(text).toBe("First\nsecond.");
+    expect(findCitationInSegments("First second.", segments)).toMatchObject({ matchStart: 0, matchEnd: text.length });
+  });
+
+  it("limits expanded shared cell values cumulatively, including separators", async () => {
+    const value = "x".repeat((MAX_DOCUMENT_CHARS - 2) / 2);
+    const workbook = (cells: number) => officeFile({
+      "xl/workbook.xml": '<workbook><sheets><sheet name="Data"/></sheets></workbook>',
+      "xl/sharedStrings.xml": `<sst><si><t>${value}</t></si></sst>`,
+      "xl/worksheets/sheet1.xml": `<worksheet>${Array.from({ length: cells }, (_, n) => `<c r="A${n + 1}" t="s"><v>0</v></c>`).join("")}</worksheet>`,
+    });
+    expect((await parseDocumentBuffer(await workbook(2), "limit.xlsx")).text).toHaveLength(MAX_DOCUMENT_CHARS);
+    await expect(parseDocumentBuffer(await workbook(3), "limit.xlsx")).rejects.toThrow("exceeds the 60,000-character limit");
   });
 
   it("retains TXT and offsets, including CRLF line wraps within paragraphs", async () => {

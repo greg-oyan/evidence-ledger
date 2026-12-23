@@ -12,6 +12,7 @@ export type ReportDiff = {
     currentStatus: DerivedStatus;
     previousScore: string;
     currentScore: string;
+    evidenceChanged: boolean;
   }[];
   unchangedCount: number;
   summary: {
@@ -28,30 +29,32 @@ function normalizeClaim(text: string): string {
   return normalizeForMatch(text).toLowerCase();
 }
 
+function evidenceKey(claim: LedgerClaim): string {
+  const passages = (texts: string[]) => [...new Set(texts.map(normalizeForMatch).filter(Boolean))].sort();
+  return JSON.stringify([
+    passages(claim.supportPassages),
+    claim.contradiction ? passages([claim.contradiction.passageA, claim.contradiction.passageB]) : [],
+  ]);
+}
+
 export function compareReports(previous: AuditReport, current: AuditReport): ReportDiff {
   const unmatched = new Set(previous.claims.keys());
   const matches = new Map<number, number>();
-
-  function matchBy(key: (claim: LedgerClaim) => string) {
-    const byKey = new Map<string, number[]>();
-    for (const index of unmatched) {
-      const value = key(previous.claims[index]);
-      if (!value) continue;
-      const queue = byKey.get(value) ?? [];
-      if (!byKey.has(value)) byKey.set(value, queue);
-      queue.push(index);
-    }
-    for (const [index, claim] of current.claims.entries()) {
-      if (matches.has(index)) continue;
-      const match = byKey.get(key(claim))?.shift();
-      if (match === undefined) continue;
-      unmatched.delete(match);
-      matches.set(index, match);
-    }
+  const byWording = new Map<string, number[]>();
+  for (const [index, claim] of previous.claims.entries()) {
+    const wording = normalizeClaim(claim.text);
+    if (!wording) continue;
+    const queue = byWording.get(wording) ?? [];
+    if (!byWording.has(wording)) byWording.set(wording, queue);
+    queue.push(index);
+  }
+  for (const [index, claim] of current.claims.entries()) {
+    const match = byWording.get(normalizeClaim(claim.text))?.shift();
+    if (match === undefined) continue;
+    unmatched.delete(match);
+    matches.set(index, match);
   }
 
-  matchBy((claim) => normalizeClaim(claim.text));
-  matchBy((claim) => claim.id);
   const added: LedgerClaim[] = [];
   const removed = Array.from(unmatched, (index) => previous.claims[index]);
   const changed: ReportDiff["changed"] = [];
@@ -66,10 +69,11 @@ export function compareReports(previous: AuditReport, current: AuditReport): Rep
     const prior = previous.claims[match];
     const previousScore = formatRubricScore(prior.rubric);
     const currentScore = formatRubricScore(claim.rubric);
+    const evidenceChanged = evidenceKey(prior) !== evidenceKey(claim);
     if (prior.status !== claim.status) statusChanged++;
     if (prior.status !== claim.status || previousScore !== currentScore || prior.type !== claim.type ||
-      normalizeClaim(prior.text) !== normalizeClaim(claim.text)) {
-      changed.push({ previous: prior, current: claim, previousStatus: prior.status, currentStatus: claim.status, previousScore, currentScore });
+      evidenceChanged) {
+      changed.push({ previous: prior, current: claim, previousStatus: prior.status, currentStatus: claim.status, previousScore, currentScore, evidenceChanged });
     } else unchangedCount++;
   }
   return { added, removed, changed, unchangedCount, summary: {

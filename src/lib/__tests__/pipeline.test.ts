@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { MODEL } from "../config";
-import { resolveClaimStatus, runAudit } from "../pipeline";
+import { AUDIT_TOKEN_BUDGET, MODEL } from "../config";
+import { BudgetExceededError, resolveClaimStatus, runAudit } from "../pipeline";
 import { SAMPLE_DOCUMENT } from "../sample";
 import { verifyCitation } from "../verifier";
 
@@ -70,6 +70,14 @@ describe("resolveClaimStatus", () => {
 });
 
 describe("runAudit with verified adjacent evidence", () => {
+  it("stops before a model call when a previous attempt used the remaining budget", async () => {
+    stubAudit();
+    await expect(runAudit(SAMPLE_DOCUMENT, () => {}, undefined, { tokensUsed: AUDIT_TOKEN_BUDGET }))
+      .rejects.toBeInstanceOf(BudgetExceededError);
+    expect(countTokens).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   function stubAudit(sectionSweepFails = false) {
     countTokens.mockClear();
     create.mockReset();

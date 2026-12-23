@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AuditRequestFailure } from "./auditRequest";
-import type { ProgressCallback } from "./pipeline";
+import { BudgetExceededError, type AuditBudget, type ProgressCallback } from "./pipeline";
 import type { AuditReport } from "./reportData";
 
 export const JOB_TTL_MS = 30 * 60 * 1000;
@@ -111,7 +111,7 @@ export function publicAuditJob(job: AuditJob): PublicAuditJob {
 }
 
 type JobDependencies = {
-  runAudit: (document: string, onProgress: ProgressCallback) => Promise<AuditReport>;
+  runAudit: (document: string, onProgress: ProgressCallback, budget: AuditBudget) => Promise<AuditReport>;
   refundPaymentIntent: (paymentIntentId: string, checkoutSessionId: string) =>
     Promise<{ refunded: boolean; refundId?: string; error?: string }>;
   onProgress?: ProgressCallback;
@@ -122,6 +122,8 @@ type JobDependencies = {
 export async function runJobWithRetryAndRefund(job: AuditJob, document: string, deps: JobDependencies): Promise<void> {
   if (job.status !== "queued") return;
   const touch = () => { job.updatedAt = Date.now(); };
+  const budget = { tokensUsed: 0 };
+  let budgetExceeded = false;
   job.status = "running";
   touch();
   for (const attempt of [1, 2] as const) {
@@ -140,8 +142,12 @@ export async function runJobWithRetryAndRefund(job: AuditJob, document: string, 
         job.currentPassName = event.name;
         touch();
         deps.onProgress?.(event);
-      });
-    } catch {
+      }, budget);
+    } catch (error) {
+      if (error instanceof BudgetExceededError) {
+        budgetExceeded = true;
+        break;
+      }
       continue;
     }
     if (!deps.keepReport || deps.keepReport()) job.report = report;
@@ -149,12 +155,13 @@ export async function runJobWithRetryAndRefund(job: AuditJob, document: string, 
     touch();
     return;
   }
+  const failure = budgetExceeded ? "The audit reached its token budget." : "The audit failed twice.";
   try {
     const refund = await deps.refundPaymentIntent(job.paymentIntentId, job.checkoutSessionId);
     if (refund.refunded) {
       job.status = "failed_refunded";
       job.refundId = refund.refundId;
-      job.error = "The audit failed twice. Stripe accepted an automatic refund; it may take time to appear on your statement.";
+      job.error = `${failure} Stripe accepted an automatic refund; it may take time to appear on your statement.`;
       touch();
       return;
     }
@@ -162,6 +169,6 @@ export async function runJobWithRetryAndRefund(job: AuditJob, document: string, 
     // Stripe failures must not prevent a terminal job state.
   }
   job.status = "failed_refund_error";
-  job.error = "The audit failed twice and we could not confirm an automatic refund. Do not pay again. Keep your Stripe receipt and contact the site operator.";
+  job.error = `${failure} We could not confirm an automatic refund. Do not pay again. Keep your Stripe receipt and contact the site operator.`;
   touch();
 }
