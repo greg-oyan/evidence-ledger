@@ -49,9 +49,11 @@ export default function OutsideEvidence({ claims, offline }: { claims: LedgerCla
       const { leads } = await response.json() as { leads: OutsideLead[] };
       if (controller.signal.aborted) return;
       if ("title" in request && from) setFollowups((previous) => ({ ...previous, [from]: { title: request.title, leads } }));
-      if ("query" in request) setTrails((previous) =>
-        [{ claimId, query: request.query, leads }, ...previous.filter((trail) =>
-          trail.query !== request.query || trail.claimId !== claimId)].slice(0, 8));
+      if ("query" in request) setTrails((previous) => [
+        { claimId, query: request.query, leads },
+        ...previous.filter((trail) => trail.claimId === claimId && trail.query !== request.query).slice(0, 7),
+        ...previous.filter((trail) => trail.claimId !== claimId),
+      ]);
     } catch {
       if (!controller.signal.aborted) setError("Could not complete this search. No conclusion was recorded.");
     } finally {

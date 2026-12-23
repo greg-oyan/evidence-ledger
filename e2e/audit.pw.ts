@@ -176,6 +176,17 @@ test("outside evidence is off by default and only opt-in searches show a checked
       await page.screenshot({ path: screenshotDir + "/outside-evidence-" + width + ".png" });
     }
   }
+  const claimPicker = panel.getByLabel("Claim to trace");
+  await claimPicker.selectOption("c2");
+  for (let i = 1; i <= 9; i++) {
+    await panel.getByLabel("Public search terms").fill("Other claim search " + i);
+    await search.click();
+    await expect(panel.getByRole("heading", { name: "Search: Other claim search " + i, exact: true })).toBeVisible();
+  }
+  await expect(panel.getByRole("heading", { name: "Search: Other claim search 1", exact: true })).toHaveCount(0);
+  await claimPicker.selectOption("c1");
+  await expect(panel.getByLabel("Relationship of Synthetic public article to the claim")).toHaveValue("directly supports");
+  await expect(panel.getByLabel("Relationship of Synthetic linked article to the claim")).toHaveValue("contradicts");
   await checkbox.uncheck();
   await expect(panel.getByText(source.passage)).toHaveCount(0);
   await expect(panel.getByText(/nobody has studied this/i)).toHaveCount(0);
