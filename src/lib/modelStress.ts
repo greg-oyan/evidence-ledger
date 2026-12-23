@@ -1,4 +1,4 @@
-import { createFormulaEngine } from "./formulaEngine";
+import { createFormulaEngine, excelNumbersEqual } from "./formulaEngine";
 
 export type StressRange = { key: string; min: number; max: number };
 export type StressResult = {
@@ -31,7 +31,8 @@ export function runStress(engine: ReturnType<typeof createFormulaEngine>, settin
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     return state / 4294967296;
   }
-  const passes = (value: number) => direction === "atLeast" ? value >= threshold : value <= threshold;
+  const passes = (value: number) => excelNumbersEqual(value, threshold) ||
+    (direction === "atLeast" ? value > threshold : value < threshold);
   const baseline = engine.evaluate()(output);
   const baselinePasses = passes(baseline);
   const joint = { flips: 0, invalid: 0 };

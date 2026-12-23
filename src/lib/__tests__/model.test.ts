@@ -53,4 +53,17 @@ describe("local workbook model", () => {
     expect(runStress(engine, settings)).toEqual(expected);
     expect(runStress(engine, settings)).toEqual(expected);
   });
+
+  it("treats floating-point noise at an inclusive threshold the same in the baseline and every trial", () => {
+    const engine = createFormulaEngine({ sheets: ["Model"], cells: [
+      { sheet: "Model", address: "A1", value: 0.1 },
+      { sheet: "Model", address: "A2", value: 0.2 },
+      { sheet: "Model", address: "A3", value: 0.3, formula: "A1+A2" },
+    ] });
+    const settings = { output: "MODEL!A3", threshold: 0.3, direction: "atMost" as const };
+    expect(runStress(engine, { ...settings, ranges: [{ key: "MODEL!A1", min: 0.1, max: 0.1 }] }))
+      .toMatchObject({ baselinePasses: true, joint: { flips: 0 } });
+    expect(runStress(engine, { ...settings, ranges: [{ key: "MODEL!A1", min: 0.2, max: 0.2 }] }))
+      .toMatchObject({ baselinePasses: true, joint: { flips: 3000 } });
+  });
 });
