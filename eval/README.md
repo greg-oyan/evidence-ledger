@@ -10,6 +10,7 @@ planted unsupported claims (judged by you against the printed summary).
 ```
 npm run eval                     # uses ./eval/docs and ./eval/keys
 npm run eval -- --dir <path>     # any directory containing docs/ and keys/
+npm run eval -- --include-drafts # local draft review only; never publishes results
 ```
 
 Requires `ANTHROPIC_API_KEY` (read from the environment or `.env.local`).
@@ -30,6 +31,7 @@ eval/
 
 ```json
 {
+  "status": "pending_greg_approval",
   "description": "optional free-text note about this document",
   "supported": [
     { "id": "short-label", "quote": "verbatim snippet from the document" }
@@ -42,6 +44,10 @@ eval/
   ]
 }
 ```
+
+- **`status`**: newly drafted keys stay `pending_greg_approval` until Greg
+  reviews and approves them. Set it to `approved` only after that review.
+  Omitted status is treated as approved for the existing worked example.
 
 - **`quote` / `quoteA` / `quoteB`** must be verbatim snippets copied from the
   document — pick the sentence (or a distinctive fragment of the sentence)
@@ -70,3 +76,45 @@ Meridian Analytics memo bundled with the app (the same text behind the
 documented in `src/lib/sample.ts`. Use it as the format reference for the
 ten real gate documents — and write those keys by hand; the gate is only
 meaningful if the keys are human-authored.
+
+The other documents are synthetic drafts across memos, budgets, grant
+applications, business cases, nonprofit plans and technical proposals.
+Their draft keys and documents are excluded from the public benchmark
+until Greg approves the keys. They are not served by the web app.
+
+## Repeated metrics and model comparison
+
+Run locally with Node 24. Both commands exit without calling the API
+when `ANTHROPIC_API_KEY` is missing or `--live` is omitted. Only use
+`--live` when API charges have been authorized.
+
+```sh
+npm run eval:metrics -- --live           # default: five runs per approved document
+npm run eval:compare -- --live --runs 5  # same pipeline/prompt/cache policy across models
+```
+
+The comparison uses the app's configured Sonnet model, Claude Haiku 4.5,
+and Claude Opus 4.6. All three use the existing Anthropic API and the
+same key; the app's production model is unchanged. An API or pipeline
+failure leaves that model's previous results intact and sets a nonzero
+exit code. No partial batch is presented as a completed benchmark.
+
+- Precision is keyed true positives divided by all keyed flags; unkeyed
+  claims do not count. Each key entry counts once per document run.
+- Recall divides keyed true positives by all keyed unsupported entries,
+  including those that were not extracted. Miss records list each
+  affected extraction, or `Not extracted` for a missing claim.
+- Agreement compares sets of extracted statuses for each key entry,
+  within each document. A missing observation disagrees with an extracted
+  one. All-missing entries (or all-missing pairs for pairwise agreement)
+  are excluded. Undefined rates are `null`, not zero.
+- Usage includes the mean per completed document run and the total for
+  the batch, in USD (estimated from standard API prices and cache rates),
+  tokens and seconds.
+
+The scripts merge their completed batches into `eval/results/latest.json`.
+Review the artifact before sharing it, then include it in the next
+`npm run build` to publish it at `/accuracy`. Without an artifact the page
+says Pending. This page adds no new service and no monthly cost on the
+existing deployment, or on a local build; optional live API runs have
+usage-based charges and are off by default.

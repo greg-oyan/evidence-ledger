@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Workplace memo: Training access.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The training can be accessed without a work laptop."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "Kiosk access will close the completion gap between shifts."
+    }
+  ],
+  "contradictions": []
+}

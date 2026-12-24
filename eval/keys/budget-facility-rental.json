@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Operating budget: Shared facility.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Heating is included in the proposed rent."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The rental option is the least expensive available."
+    }
+  ],
+  "contradictions": []
+}

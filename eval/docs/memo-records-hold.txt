@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Compliance memo: Records hold workflow
+
+The records team receives a notice after a hold is entered. The workflow satisfies all applicable retention obligations.
+
+The workflow sends the hold details to the records queue immediately after the clerk submits the entry.
+
+The workflow documents notification and removal steps. The draft does not identify a jurisdiction or describe a legal review.

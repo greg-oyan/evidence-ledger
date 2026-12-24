@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Capital budget: Fleet charging.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Electrical inspection is included in the installation request."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The charging program will reduce total fleet costs."
+    }
+  ],
+  "contradictions": []
+}

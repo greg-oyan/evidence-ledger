@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Operations memo: Imaging request queue.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Imaging requests will have a named owner at intake."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The change will eliminate duplicate requests."
+    }
+  ],
+  "contradictions": []
+}

@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Business case: Submeter a leased floor
+
+Facilities can export the meter readings as a spreadsheet. The meters will pay for themselves through lower energy use.
+
+The equipment specification lists a downloadable CSV file available through the local controller.
+
+The case explains how readings are collected. It does not identify interventions, consumption baselines, or a payback calculation.

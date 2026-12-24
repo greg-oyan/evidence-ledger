@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Technical proposal: Incremental schema migration.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The older read path can be re-enabled during rollout."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The migration will not degrade response time."
+    }
+  ],
+  "contradictions": []
+}

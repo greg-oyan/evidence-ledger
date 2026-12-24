@@ -41,7 +41,7 @@ import {
   type LedgerClaim,
   type LedgerReport,
 } from "./schemas";
-import { deriveStatus } from "./status";
+import { deriveStatus, type StatusInputs } from "./status";
 import { emptyVerifierStats, normalizeForMatch, verifyCitation } from "./verifier";
 
 export class PipelineError extends Error {
@@ -53,6 +53,15 @@ export class PipelineError extends Error {
     this.name = "PipelineError";
   }
 }
+
+export class BudgetExceededError extends PipelineError {
+  constructor(message: string, pass: number) {
+    super(message, pass);
+    this.name = "BudgetExceededError";
+  }
+}
+
+export type AuditBudget = { tokensUsed: number };
 
 export type ProgressCallback = (event: {
   pass: number;
@@ -82,10 +91,36 @@ const SEVERITY_ORDER: Record<DerivedStatus, number> = {
   "Opinion (not scoreable)": 4,
 };
 
+export function resolveClaimStatus(
+  inputs: StatusInputs & { quantified: boolean; verifiedPassageCount: number },
+) {
+  const evidencePresent: StatusInputs["evidencePresent"] =
+    inputs.verifiedPassageCount === 0 ||
+    (inputs.quantified && inputs.supportDirectness !== "direct")
+      ? "none"
+      : inputs.evidencePresent === "none"
+        ? "partial"
+        : inputs.evidencePresent;
+  const status = deriveStatus({ ...inputs, evidencePresent });
+  return { evidencePresent, status, absence: status === "No support found" };
+}
+
+export interface AuditModel {
+  id: string;
+  inputPricePerMtok: number;
+  outputPricePerMtok: number;
+}
+
+const DEFAULT_AUDIT_MODEL: AuditModel = {
+  id: MODEL,
+  inputPricePerMtok: INPUT_PRICE_PER_MTOK,
+  outputPricePerMtok: OUTPUT_PRICE_PER_MTOK,
+};
+
 export function assertAuditPreflight(document: string): void {
   const estimatedInputTokens = estimateAuditInputTokens(document.length);
   if (estimatedInputTokens > AUDIT_TOKEN_BUDGET) {
-    throw new PipelineError(
+    throw new BudgetExceededError(
       `This document is too large to audit within the ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget (estimated ${estimatedInputTokens.toLocaleString()} input tokens across seven passes). Please shorten the document.`,
       0,
     );
@@ -95,6 +130,8 @@ export function assertAuditPreflight(document: string): void {
 export async function runAudit(
   document: string,
   onProgress: ProgressCallback,
+  model: AuditModel = DEFAULT_AUDIT_MODEL,
+  budget: AuditBudget = { tokensUsed: 0 },
 ): Promise<LedgerReport> {
   const started = Date.now();
 
@@ -121,12 +158,6 @@ export async function runAudit(
     console.warn(`[evidence-ledger] ${message}`);
   };
 
-  const usedTokens = (): number =>
-    usage.inputTokens +
-    usage.outputTokens +
-    usage.cacheCreationTokens +
-    usage.cacheReadTokens;
-
   async function callModel(instruction: string, pass: number): Promise<string> {
     // The document is a stable prefix (identical system prompt + document
     // block on every pass) with the cache breakpoint on the document, so
@@ -151,7 +182,7 @@ export async function runAudit(
     let countedInputTokens: number;
     try {
       const count = await client.messages.countTokens({
-        model: MODEL,
+        model: model.id,
         system: SYSTEM_PROMPT,
         messages,
       });
@@ -164,11 +195,11 @@ export async function runAudit(
     }
 
     const maxTokens = maxOutputTokensWithinBudget({
-      tokensUsed: usedTokens(),
+      tokensUsed: budget.tokensUsed,
       countedInputTokens,
     });
     if (maxTokens < 1) {
-      throw new PipelineError(
+      throw new BudgetExceededError(
         `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget before pass ${pass} could start. No additional model call was made.`,
         pass,
       );
@@ -177,7 +208,7 @@ export async function runAudit(
     let response: Anthropic.Message;
     try {
       response = await client.messages.create({
-        model: MODEL,
+        model: model.id,
         max_tokens: maxTokens,
         system: SYSTEM_PROMPT,
         messages,
@@ -189,6 +220,8 @@ export async function runAudit(
     usage.outputTokens += response.usage.output_tokens;
     usage.cacheCreationTokens += response.usage.cache_creation_input_tokens ?? 0;
     usage.cacheReadTokens += response.usage.cache_read_input_tokens ?? 0;
+    budget.tokensUsed += response.usage.input_tokens + response.usage.output_tokens +
+      (response.usage.cache_creation_input_tokens ?? 0) + (response.usage.cache_read_input_tokens ?? 0);
     const pu = passUsage.get(pass) ?? {
       input: 0,
       output: 0,
@@ -201,20 +234,17 @@ export async function runAudit(
     pu.cacheRead += response.usage.cache_read_input_tokens ?? 0;
     passUsage.set(pass, pu);
     // Hard cap: an audit that exceeds its total token budget stops cleanly.
-    const totalSoFar = usedTokens();
-    if (totalSoFar > AUDIT_TOKEN_BUDGET) {
-      throw new PipelineError(
+    if (budget.tokensUsed > AUDIT_TOKEN_BUDGET) {
+      throw new BudgetExceededError(
         `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget and was stopped to control costs.`,
         pass,
       );
     }
     if (response.stop_reason === "max_tokens") {
-      throw new PipelineError(
-        maxTokens < MAX_TOKENS_PER_PASS
-          ? `This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget during pass ${pass}.`
-          : `Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`,
-        pass,
-      );
+      if (maxTokens < MAX_TOKENS_PER_PASS) {
+        throw new BudgetExceededError(`This audit reached its ${AUDIT_TOKEN_BUDGET.toLocaleString()}-token budget during pass ${pass}.`, pass);
+      }
+      throw new PipelineError(`Pass output exceeded the ${MAX_TOKENS_PER_PASS}-token limit.`, pass);
     }
     const text = response.content.find((b) => b.type === "text");
     if (!text) {
@@ -365,7 +395,7 @@ export async function runAudit(
       const verified = new Map<string, string[]>();
       const failedCitations: string[] = [];
       for (const r of out.results) {
-        if (!sourceByClaim.has(r.id) && pass !== 5) continue;
+        if (!sourceByClaim.has(r.id)) continue;
         const kept: string[] = [];
         for (const p of r.passages) {
           stats.checked += 1;
@@ -417,37 +447,22 @@ export async function runAudit(
 
   const supportA = await progress(3, () => runSupportPass(3, () => supportAPrompt(claimsJson)));
   const supportB = await progress(4, () => runSupportPass(4, () => supportBPrompt(claimsJson)));
+  const supportC = await progress(5, () => runSupportPass(5, () => supportCPrompt(claimsJson)));
 
-  // Union of A and B, deduplicated on normalized passage text.
   const supportByClaim = new Map<string, string[]>();
   for (const c of scoredClaims) {
     const merged: string[] = [];
     const seen = new Set<string>();
-    for (const p of [...(supportA.get(c.id) ?? []), ...(supportB.get(c.id) ?? [])]) {
-      const key = normalizeForMatch(p);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(p);
+    for (const support of [supportA, supportB, supportC]) {
+      for (const passage of support.get(c.id) ?? []) {
+        const key = normalizeForMatch(passage);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(passage);
+      }
     }
     supportByClaim.set(c.id, merged);
   }
-
-  await progress(5, async () => {
-    const unsupported = scoredClaims.filter(
-      (c) => (supportByClaim.get(c.id) ?? []).length === 0,
-    );
-    if (unsupported.length === 0) return; // nothing left to sweep for
-    const unsupportedJson = JSON.stringify(
-      unsupported.map((c) => ({ id: c.id, claim: c.claim, source_sentence: c.source_sentence })),
-      null,
-      2,
-    );
-    const supportC = await runSupportPass(5, () => supportCPrompt(unsupportedJson));
-    for (const c of unsupported) {
-      const found = supportC.get(c.id) ?? [];
-      if (found.length > 0) supportByClaim.set(c.id, found);
-    }
-  });
 
   // -------------------------------------------------------------------------
   // Pass 6: Judge and contradict. Contradiction citations are verified with
@@ -546,21 +561,14 @@ export async function runAudit(
     const score = scoreById.get(c.id);
     if (!score) continue; // dropped by judge pass
     const supportPassages = supportByClaim.get(c.id) ?? [];
-    // evidence_present is grounded in the deterministic verifier, not model
-    // say-so: zero verified passages forces "none"; any verified passage
-    // forbids "none" (the absence label requires no hits across A, B and C).
-    const evidencePresent =
-      supportPassages.length === 0
-        ? "none"
-        : score.evidence_present === "none"
-          ? "partial"
-          : score.evidence_present;
     const contradicted = contradictedIds.has(c.id);
-    const status = deriveStatus({
+    const { evidencePresent, status, absence } = resolveClaimStatus({
       claimType: typeById.get(c.id)!,
       contradicted,
-      evidencePresent,
+      evidencePresent: score.evidence_present,
       supportDirectness: score.support_directness,
+      quantified: score.quantified,
+      verifiedPassageCount: supportPassages.length,
     });
     ledgerClaims.push({
       id: c.id,
@@ -568,8 +576,8 @@ export async function runAudit(
       type: typeById.get(c.id)!,
       status,
       sourceSentence: c.source_sentence,
-      supportPassages,
-      absence: status === "No support found",
+      supportPassages: evidencePresent === "none" ? [] : supportPassages,
+      absence,
       rubric: {
         evidencePresent,
         supportDirectness: score.support_directness,
@@ -655,10 +663,10 @@ export async function runAudit(
   });
 
   const estimatedCostUsd =
-    (usage.inputTokens * INPUT_PRICE_PER_MTOK +
-      usage.cacheCreationTokens * INPUT_PRICE_PER_MTOK * CACHE_WRITE_MULTIPLIER +
-      usage.cacheReadTokens * INPUT_PRICE_PER_MTOK * CACHE_READ_MULTIPLIER +
-      usage.outputTokens * OUTPUT_PRICE_PER_MTOK) /
+    (usage.inputTokens * model.inputPricePerMtok +
+      usage.cacheCreationTokens * model.inputPricePerMtok * CACHE_WRITE_MULTIPLIER +
+      usage.cacheReadTokens * model.inputPricePerMtok * CACHE_READ_MULTIPLIER +
+      usage.outputTokens * model.outputPricePerMtok) /
     1_000_000;
   const totalTokens =
     usage.inputTokens +

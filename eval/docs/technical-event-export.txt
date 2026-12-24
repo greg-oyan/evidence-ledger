@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Technical proposal: Event export queue
+
+Failed exports will be visible to operators. The exporter will meet peak demand.
+
+The dashboard design includes a Failed view populated by jobs that exhausted their retries.
+
+The design includes retries and operator controls but contains no load-test results. Rollout would start with a noncritical data source.

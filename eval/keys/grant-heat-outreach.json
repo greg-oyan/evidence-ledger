@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Grant application: Heat preparedness outreach.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Printed outreach materials will be available at the service counter."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The outreach will reduce heat-related emergency visits."
+    }
+  ],
+  "contradictions": []
+}

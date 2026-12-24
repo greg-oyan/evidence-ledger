@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Business case: Optional digital receipts.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Customers can still request a paper receipt."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "Digital receipts will improve customer satisfaction."
+    }
+  ],
+  "contradictions": []
+}

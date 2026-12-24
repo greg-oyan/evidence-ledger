@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Business case: Consolidate request forms
+
+The same approval queue will receive requests from both entry points. Consolidation will shorten approval times.
+
+The routing table maps the portal form and the internal form to the central review inbox.
+
+The proposal describes where requests land but does not estimate changes to reviewer workload. The sponsor asks whether to run the forms side by side during migration.

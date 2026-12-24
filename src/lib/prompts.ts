@@ -78,7 +78,7 @@ Include every claim id in the results; only after exhaustive search may a "passa
 export function supportCPrompt(claimsJson: string): string {
   return `PASS 5 - SUPPORT SEARCH C (section sweep).
 
-The following claims have no supporting passage found so far:
+Here are the claims extracted from the document:
 ${claimsJson}
 
 Walk the document section by section, in order. For each section, check it against every claim listed above and quote verbatim any passage in that section that supports a claim. ${NO_SELF_SUPPORT_RULE}

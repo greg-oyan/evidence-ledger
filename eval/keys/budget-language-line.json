@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Budget note: Interpretation services.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The interpretation contract bills for completed calls only."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The proposed contract will bring the annual budget under its ceiling."
+    }
+  ],
+  "contradictions": []
+}

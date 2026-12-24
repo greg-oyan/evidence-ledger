@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Technical proposal: Incremental schema migration
+
+The older read path can be re-enabled during rollout. The migration will not degrade response time.
+
+The release runbook directs operators to switch reads to the legacy table with a configuration toggle.
+
+The plan defines a staged switch but does not include timings from either environment. The reviewer is asked to agree on rollout gates before configuration changes.

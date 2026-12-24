@@ -1,9 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import AssumptionMap from "./AssumptionMap";
+import OutsideEvidence from "./OutsideEvidence";
+import SpreadsheetLink from "./SpreadsheetLink";
+import { BACKGROUND_JOB_KEY, clearBackgroundJobId, waitForNextJobPoll, withBackgroundJobLock } from "@/lib/backgroundJobClient";
+import { BACKGROUND_JOB_THRESHOLD_CHARS, MAX_DOCUMENT_CHARS, PRICE_DISPLAY } from "@/lib/config";
 import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
+import type { PublicAuditJob } from "@/lib/jobs";
+import { parseExportedReport } from "@/lib/reportData";
+import { compareReports, type ReportDiff } from "@/lib/reportDiff";
 import { SAMPLE_DOCUMENT, SAMPLE_LABEL } from "@/lib/sample";
+import {
+  buildPlainTextSegments,
+  findCitationInSegments,
+  type CitationLocation,
+  type ParsedDocument,
+  type SourceSegment,
+} from "@/lib/sourceSegments";
 import {
   ABSENCE_STATEMENT,
   type AuditEvent,
@@ -30,6 +45,12 @@ const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
 
 const PENDING_DOC_KEY = "el-pending-document";
 const PENDING_SESSION_KEY = "el-pending-session";
+const CHECKOUT_RETURN_KEY = "el-checkout-return";
+const DELETE_MY_DATA = Symbol("delete-my-data");
+
+type AuditSource = { text: string; segments: SourceSegment[] };
+type UploadDetails = Pick<ParsedDocument, "fileName" | "format" | "warnings">;
+type ExportFormat = "docx" | "pdf" | "csv" | "json";
 
 type PassState = "pending" | "running" | "done";
 type Phase = "idle" | "paying" | "running" | "done" | "error";
@@ -40,8 +61,8 @@ const IMPACT_ORDER: Record<DecisionImpact, number> = { high: 0, medium: 1, low: 
 const STATUS_STYLE: Record<DerivedStatus, string> = {
   Supported: "text-ok border-ok/40 bg-ok/10",
   "Weakly supported": "text-[#d8a030] border-[#d8a030]/40 bg-[#d8a030]/10",
-  "No support found": "text-accent border-accent/40 bg-accent/10",
-  Contradicted: "text-accent border-accent/60 bg-accent/15",
+  "No support found": "text-accent border-accent/40 bg-background",
+  Contradicted: "text-accent border-accent/60 bg-background",
   "Opinion (not scoreable)": "text-muted border-border-subtle bg-surface-raised",
 };
 
@@ -78,11 +99,63 @@ function removeSessionValue(key: string): void {
   }
 }
 
+function readBackgroundJobId(): string | null {
+  try { return localStorage.getItem(BACKGROUND_JOB_KEY); } catch { return null; }
+}
+
+function storeBackgroundJobId(id: string): boolean {
+  try {
+    localStorage.setItem(BACKGROUND_JOB_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function jobUrl(id: string) {
+  return `/api/jobs/${encodeURIComponent(id)}`;
+}
+
+function subscribeToConnection(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+function downloadFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export default function Home() {
   const [document, setDocument] = useState("");
+  const [sourceSegments, setSourceSegments] = useState<SourceSegment[] | null>(null);
+  const [upload, setUpload] = useState<UploadDetails | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [reportSource, setReportSource] = useState<AuditSource | null>(null);
+  const [citationLocations, setCitationLocations] = useState<CitationLocation[] | null>(null);
+  const [uploadCheckoutOpen, setUploadCheckoutOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [resumedJob, setResumedJob] = useState(false);
+  const [retryingAudit, setRetryingAudit] = useState(false);
   const [passStates, setPassStates] = useState<PassState[]>(Array(7).fill("pending"));
   const [report, setReport] = useState<LedgerReport | null>(null);
+  const [previousReport, setPreviousReport] = useState<LedgerReport | null>(null);
+  const [importedReport, setImportedReport] = useState<LedgerReport | null>(null);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [deletionNotice, setDeletionNotice] = useState("");
   const [isDemoResult, setIsDemoResult] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,13 +163,31 @@ export default function Home() {
   const [sortMode, setSortMode] = useState<SortMode>("rank");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
+  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
   const runningRef = useRef(false);
   const demoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const auditSectionRef = useRef<HTMLDivElement>(null);
+  const checkoutCleanupRef = useRef<(() => void) | null>(null);
+  const lastCompletedReportRef = useRef<LedgerReport | null>(null);
+  const dataControllerRef = useRef<AbortController | null>(null);
+  const activeJobRef = useRef<string | null>(null);
+  const heldJobRef = useRef<string | null>(null);
+  const knownJobIdsRef = useRef(new Set<string>());
+  useEffect(() => () => {
+    dataControllerRef.current?.abort();
+    dataControllerRef.current = null;
+    runningRef.current = false;
+    checkoutCleanupRef.current?.();
+  }, []);
 
   const overLimit = document.length > MAX_DOCUMENT_CHARS;
   const isSample = document === SAMPLE_DOCUMENT;
-  const canAct = document.trim().length > 0 && !overLimit && phase !== "running" && phase !== "paying";
+  const isEmpty = document.trim().length === 0;
+  const busy = uploading || comparing || Boolean(exporting) || Boolean(activeJobId) || phase === "running" || phase === "paying";
+  const canAct = online && !isEmpty && !overLimit && !busy;
+  const comparisonReport = importedReport ?? previousReport;
+  const diff = useMemo(() => report && comparisonReport ? compareReports(comparisonReport, report) : null,
+    [comparisonReport, report]);
 
   // Handle returning from Stripe Checkout (?cs=...) or a canceled payment.
   // One-time hydration from the URL and sessionStorage (external systems);
@@ -104,6 +195,7 @@ export default function Home() {
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     const restorePendingState = () => {
+      if (activeJobRef.current) return;
       const storedDocument = readSessionValue(PENDING_DOC_KEY);
       const storedSession = readSessionValue(PENDING_SESSION_KEY);
       if (storedDocument) setDocument(storedDocument);
@@ -118,8 +210,21 @@ export default function Home() {
     const params = new URLSearchParams(window.location.search);
     const cs = params.get("cs");
     const canceled = params.get("canceled");
+    const checkoutReturn = readSessionValue(CHECKOUT_RETURN_KEY);
+    if (checkoutReturn && (cs || canceled)) {
+      removeSessionValue(CHECKOUT_RETURN_KEY);
+      removeSessionValue(PENDING_DOC_KEY);
+      removeSessionValue(PENDING_SESSION_KEY);
+      const channel = new BroadcastChannel(checkoutReturn);
+      channel.postMessage(cs);
+      channel.close();
+      window.close();
+      return () => window.removeEventListener("pageshow", restorePendingState);
+    }
     if (!cs && !canceled) {
-      restorePendingState();
+      const jobId = readBackgroundJobId();
+      if (jobId) void resumeBackgroundAudit(jobId);
+      else restorePendingState();
       return () => window.removeEventListener("pageshow", restorePendingState);
     }
     window.history.replaceState(null, "", window.location.pathname);
@@ -150,20 +255,172 @@ export default function Home() {
 
   function resetRun() {
     setReport(null);
+    setReportSource(null);
+    setCitationLocations(null);
+    setImportedReport(null);
+    setComparisonError(null);
+    setExportError(null);
     setError(null);
     setNotice(null);
     setExpanded(new Set());
     setSortMode("rank");
     setPassStates(Array(7).fill("pending"));
-    if (demoTimerRef.current) clearTimeout(demoTimerRef.current);
+    setResumedJob(false);
+    setRetryingAudit(false);
+    if (demoTimerRef.current) {
+      clearTimeout(demoTimerRef.current);
+      demoTimerRef.current = null;
+    }
+  }
+
+  function dataSignal(): AbortSignal {
+    dataControllerRef.current ??= new AbortController();
+    return dataControllerRef.current.signal;
+  }
+
+  function completeReport(result: LedgerReport, source: AuditSource | null) {
+    setPreviousReport(lastCompletedReportRef.current);
+    lastCompletedReportRef.current = result;
+    setReportSource(source);
+    setReport(result);
+    setPhase("done");
+  }
+
+  function deleteMyData() {
+    const jobIds = new Set(knownJobIdsRef.current);
+    knownJobIdsRef.current.clear();
+    dataControllerRef.current?.abort(DELETE_MY_DATA);
+    dataControllerRef.current = null;
+    checkoutCleanupRef.current?.();
+    for (const key of [PENDING_DOC_KEY, PENDING_SESSION_KEY, CHECKOUT_RETURN_KEY]) {
+      removeSessionValue(key);
+      try { localStorage.removeItem(key); } catch { /* Storage may be blocked. */ }
+    }
+    const { pathname, hash } = window.location;
+    window.history.replaceState(null, "", pathname + hash);
+    resetRun();
+    editDocument("");
+    runningRef.current = false;
+    lastCompletedReportRef.current = null;
+    setPreviousReport(null);
+    setIsDemoResult(false);
+    setPendingSessionId(null);
+    activeJobRef.current = null;
+    setActiveJobId(null);
+    setUploadCheckoutOpen(false);
+    setUploading(false);
+    setComparing(false);
+    setExporting(null);
+    setRubricOpen(false);
+    setPhase("idle");
+    setDeletionNotice("Your document, reports, and checkout recovery data were cleared from this tab. Downloaded files and payments were not changed.");
+    if (jobIds.size) {
+      void Promise.all(Array.from(jobIds, (jobId) => {
+        const purge = async () => {
+          forgetBackgroundJobId(jobId);
+          const response = await fetch(jobUrl(jobId), { method: "DELETE", keepalive: true });
+          if (!response.ok) throw new Error();
+        };
+        return heldJobRef.current === jobId ? purge() : withBackgroundJobLock(jobId, purge);
+      })).catch(() => {
+        setDeletionNotice((current) => current ? `${current} We couldn't confirm deletion of the server's temporary job record; it expires automatically.` : current);
+      });
+    }
+  }
+
+  function editDocument(text: string) {
+    setDocument(text);
+    setSourceSegments(null);
+    setUpload(null);
+    setUploadError(null);
+    setDeletionNotice("");
+  }
+
+  async function uploadDocument(file: File) {
+    const signal = dataSignal();
+    setUploading(true);
+    setUploadError(null);
+    setDeletionNotice("");
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const response = await fetch("/api/parse", { method: "POST", body: form, signal });
+      if (signal.aborted) return;
+      if (response.status === 413) {
+        setUploadError("This file exceeds the upload limit for this server. Choose a smaller file or paste the text.");
+        return;
+      }
+      if (!response.ok) {
+        const body = await response.json() as { message?: string };
+        if (signal.aborted) return;
+        setUploadError(body.message ?? "We couldn't read this file. Try again or paste the text.");
+        return;
+      }
+      const parsed = await response.json() as ParsedDocument;
+      if (signal.aborted) return;
+      const { fileName, format, warnings, text, segments } = parsed;
+      setDocument(text);
+      setSourceSegments(segments);
+      setUpload({ fileName, format, warnings });
+      setNotice(null);
+      if (reportSource?.text === text) setReportSource({ text, segments });
+    } catch {
+      if (!signal.aborted) setUploadError("We couldn't upload this file. Check your connection and try again, or paste the text.");
+    } finally {
+      if (!signal.aborted) setUploading(false);
+    }
+  }
+
+  async function importPreviousReport(file: File) {
+    const signal = dataSignal();
+    setComparisonError(null);
+    setComparing(true);
+    try {
+      const previous = parseExportedReport(await file.text());
+      if (signal.aborted) return;
+      if (previous) setImportedReport(previous);
+      else setComparisonError("This isn't a readable Evidence Ledger JSON report. Choose a report exported with Export JSON.");
+    } catch {
+      if (!signal.aborted) setComparisonError("We couldn't read the selected report. Select the file again.");
+    } finally {
+      if (!signal.aborted) setComparing(false);
+    }
+  }
+
+  async function exportReport(format: ExportFormat) {
+    if (!report || exporting) return;
+    const signal = dataSignal();
+    const name = isDemoResult ? "evidence-ledger-synthetic-sample" : "evidence-ledger-report";
+    setExportError(null);
+    setExporting(format);
+    try {
+      let blob: Blob;
+      if (format === "json") {
+        blob = new Blob([JSON.stringify(report, null, 2) + "\n"], { type: "application/json" });
+      } else {
+        const { reportToCsv, reportToDocxBytes, reportToPdfBytes } = await import("@/lib/exporters");
+        if (signal.aborted) return;
+        if (format === "csv") blob = new Blob([reportToCsv(report)], { type: "text/csv;charset=utf-8" });
+        else {
+          const bytes = await (format === "docx" ? reportToDocxBytes(report) : reportToPdfBytes(report));
+          const type = format === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
+          blob = new Blob([new Uint8Array(bytes)], { type });
+        }
+      }
+      if (!signal.aborted) downloadFile(blob, `${name}.${format}`);
+    } catch {
+      if (!signal.aborted) setExportError("We couldn't export the report. Try again or choose another format.");
+    } finally {
+      if (!signal.aborted) setExporting(null);
+    }
   }
 
   // Free demo: replays the bundled precomputed audit result through the
   // normal UI. No network calls - the fixture ships with the page.
   function runDemo() {
-    if (runningRef.current) return;
+    if (runningRef.current || busy) return;
     resetRun();
-    setDocument(SAMPLE_DOCUMENT);
+    editDocument(SAMPLE_DOCUMENT);
     setIsDemoResult(true);
     setPhase("running");
     auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -179,8 +436,7 @@ export default function Home() {
         demoTimerRef.current = setTimeout(advance, DEMO_PASS_DURATIONS_MS[pass]);
         pass += 1;
       } else {
-        setReport(DEMO_REPORT);
-        setPhase("done");
+        completeReport(DEMO_REPORT, { text: SAMPLE_DOCUMENT, segments: buildPlainTextSegments(SAMPLE_DOCUMENT) });
       }
     };
     advance();
@@ -190,40 +446,194 @@ export default function Home() {
   // the server, and hand off to Stripe's hosted checkout page.
   async function startCheckout() {
     if (!canAct) return;
+    const signal = dataSignal();
+    const uploadedSource = sourceSegments;
+    let popup: Window | null = null;
     resetRun();
     setPhase("paying");
     try {
       if (!storeSessionValue(PENDING_DOC_KEY, document)) {
-        throw new Error(
+        setError(
           "This browser blocked checkout recovery storage. Enable session storage and try again so your document can survive the Stripe redirect.",
         );
+        setPhase("error");
+        return;
+      }
+      if (uploadedSource || lastCompletedReportRef.current) {
+        popup = window.open("about:blank", "_blank");
+        if (!popup) {
+          setError("Allow the checkout window to open and try again. Keeping this tab open preserves your source locations and draft comparison.");
+          setPhase("error");
+          return;
+        }
+        popup.opener = null;
+        const returnChannel = `el-checkout-${crypto.randomUUID()}`;
+        popup.sessionStorage.setItem(CHECKOUT_RETURN_KEY, returnChannel);
+        popup.sessionStorage.removeItem(PENDING_DOC_KEY);
+        popup.sessionStorage.removeItem(PENDING_SESSION_KEY);
+        const channel = new BroadcastChannel(returnChannel);
+        const checkoutWindow = popup;
+        checkoutCleanupRef.current = () => {
+          channel.close();
+          checkoutWindow.close();
+          checkoutCleanupRef.current = null;
+        };
+        channel.onmessage = ({ data }) => {
+          if (signal.aborted) return;
+          checkoutCleanupRef.current?.();
+          setUploadCheckoutOpen(false);
+          if (typeof data === "string" && data) {
+            setPendingSessionId(data);
+            storeSessionValue(PENDING_SESSION_KEY, data);
+            void runPaidAudit(document, data, uploadedSource);
+          } else {
+            setPhase("idle");
+            setNotice("Payment canceled. Your document is still in the editor.");
+          }
+        };
       }
       const docHash = await sha256Hex(document);
+      if (signal.aborted) return;
       const response = await fetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ docHash, docChars: document.length }),
+        signal,
       });
       const body = (await response.json()) as { url?: string; message?: string };
+      if (signal.aborted) return;
       if (!response.ok || !body.url) {
-        throw new Error(body.message ?? "We couldn't start checkout. Please try again.");
+        checkoutCleanupRef.current?.();
+        setError(body.message ?? "We couldn't start checkout. Please try again.");
+        setPhase("error");
+        return;
       }
-      window.location.assign(body.url);
-    } catch (err) {
+      if (popup) {
+        popup.location.replace(body.url);
+        setUploadCheckoutOpen(true);
+      } else {
+        window.location.assign(body.url);
+      }
+    } catch {
+      if (signal.aborted) return;
+      checkoutCleanupRef.current?.();
+      popup?.close();
       setPhase("error");
-      setError(err instanceof Error ? err.message : String(err));
+      setError("We couldn't start checkout. Your document is still in the editor. Please try again.");
     }
   }
 
   // Retry path for a paid session when the document had to be re-pasted.
   async function retryPaidAudit() {
     if (!pendingSessionId || !canAct) return;
-    await runPaidAudit(document, pendingSessionId);
+    await runPaidAudit(document, pendingSessionId, sourceSegments);
   }
 
-  // Paid flow step 2 (after returning from Stripe): stream the audit.
-  async function runPaidAudit(doc: string, checkoutSessionId: string) {
+  function trackBackgroundJob(id: string | null) {
+    const previous = activeJobRef.current;
+    activeJobRef.current = id;
+    setActiveJobId(id);
+    if (id) {
+      knownJobIdsRef.current.add(id);
+      return storeBackgroundJobId(id);
+    }
+    if (previous) forgetBackgroundJobId(previous);
+    return true;
+  }
+
+  function forgetBackgroundJobId(id: string) {
+    try { clearBackgroundJobId(localStorage, id); } catch { /* Storage may be blocked. */ }
+  }
+
+  function followBackgroundJob(id: string, signal: AbortSignal, run: () => Promise<void>) {
+    return withBackgroundJobLock(id, async () => {
+      if (signal.aborted) return;
+      heldJobRef.current = id;
+      try {
+        await run();
+      } finally {
+        if (heldJobRef.current === id) heldJobRef.current = null;
+      }
+    });
+  }
+
+  function clearPaymentRecovery() {
+    setPendingSessionId(null);
+    removeSessionValue(PENDING_DOC_KEY);
+    removeSessionValue(PENDING_SESSION_KEY);
+  }
+
+  async function pollBackgroundJob(id: string, source: AuditSource | null, signal: AbortSignal) {
+    try {
+      while (!signal.aborted) {
+        const response = await fetch(jobUrl(id), { cache: "no-store", signal });
+        if (signal.aborted) return;
+        if (response.status === 404) {
+          trackBackgroundJob(null);
+          setNotice(null);
+          setError("This background audit was not found or has expired. If you paid and did not receive a report, keep your receipt and contact the site operator.");
+          setPhase("error");
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const job = await response.json() as PublicAuditJob;
+        if (signal.aborted) return;
+        if (job.status === "completed" && job.report) {
+          trackBackgroundJob(null);
+          setNotice(null);
+          completeReport(job.report, source);
+          return;
+        }
+        if (job.status === "failed_refunded" || job.status === "failed_refund_error") {
+          trackBackgroundJob(null);
+          setNotice(null);
+          setError([job.error ?? "The background audit failed.", job.refundId ? `Refund reference: ${job.refundId}.` : ""].filter(Boolean).join(" "));
+          setPhase("error");
+          return;
+        }
+        setRetryingAudit(job.attempt === 2);
+        setPassStates(PASS_LABELS.map((_, i) => i + 1 < job.currentPass ? "done" : i + 1 === job.currentPass ? "running" : "pending"));
+        await waitForNextJobPoll(signal);
+      }
+    } catch {
+      if (signal.aborted) return;
+      setError("We couldn't check this background audit. Reconnect to check again; do not pay twice.");
+      setPhase("error");
+    }
+  }
+
+  async function resumeBackgroundAudit(id: string) {
     if (runningRef.current) return;
+    const signal = dataSignal();
+    runningRef.current = true;
+    try {
+      await followBackgroundJob(id, signal, async () => {
+        resetRun();
+        trackBackgroundJob(id);
+        clearPaymentRecovery();
+        setIsDemoResult(false);
+        setResumedJob(true);
+        setPhase("running");
+        await pollBackgroundJob(id, null, signal);
+      });
+    } catch {
+      if (signal.aborted) return;
+      setError("We couldn't reconnect to this background audit. Do not pay again.");
+      setPhase("error");
+    } finally {
+      if (!signal.aborted) runningRef.current = false;
+    }
+  }
+
+  // Paid flow step 2 (after returning from Stripe): background job or stream.
+  async function runPaidAudit(doc: string, checkoutSessionId: string, segments: SourceSegment[] | null = null) {
+    if (runningRef.current) return;
+    if (!navigator.onLine) {
+      setError("Your existing payment is available to retry when you're back online. Do not pay again.");
+      setPhase("error");
+      return;
+    }
+    const signal = dataSignal();
     runningRef.current = true;
     resetRun();
     setIsDemoResult(false);
@@ -231,12 +641,57 @@ export default function Home() {
     setPendingSessionId(checkoutSessionId);
     storeSessionValue(PENDING_SESSION_KEY, checkoutSessionId);
     auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const source = { text: doc, segments: segments ?? buildPlainTextSegments(doc) };
     try {
+      if (doc.length >= BACKGROUND_JOB_THRESHOLD_CHARS) {
+        const background = await fetch("/api/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ document: doc, checkoutSessionId }),
+        });
+        const job = await background.json() as Partial<PublicAuditJob> & {
+          backgroundUnavailable?: boolean; message?: string; canRetryPayment?: boolean;
+        };
+        if (signal.aborted) {
+          if (background.status === 202 && job.jobId) {
+            if (signal.reason === DELETE_MY_DATA) {
+              void fetch(jobUrl(job.jobId), { method: "DELETE", keepalive: true }).catch(() => {});
+            } else if (!readBackgroundJobId()) {
+              storeBackgroundJobId(job.jobId);
+            }
+          }
+          return;
+        }
+        if (background.ok && job.jobId) {
+          const jobId = job.jobId;
+          clearPaymentRecovery();
+          const followed = await followBackgroundJob(jobId, signal, async () => {
+            const stored = trackBackgroundJob(jobId);
+            setNotice(stored ? "Background audit started. You can close this tab and return within 30 minutes."
+              : "Background audit started. Browser storage is unavailable, so keep this tab open to see the result.");
+            await pollBackgroundJob(jobId, source, signal);
+          });
+          if (!followed && !signal.aborted) {
+            setError("This background audit is open in another tab. Do not pay again.");
+            setPhase("error");
+          }
+          return;
+        }
+        if (!(background.status === 503 && job.backgroundUnavailable)) {
+          setError(job.message ?? "We couldn't start the background audit. Retry with your existing payment; do not pay twice.");
+          if (job.canRetryPayment === false) clearPaymentRecovery();
+          setPhase("error");
+          return;
+        }
+        setNotice("Background audits aren't available on this server. Keep this tab open while the audit runs.");
+      }
       const response = await fetch("/api/audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ document: doc, checkoutSessionId }),
+        signal,
       });
+      if (signal.aborted) return;
       if (!response.body) throw new Error("No response stream.");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -244,6 +699,7 @@ export default function Home() {
       let sawTerminal = false;
 
       const handleEvent = (event: AuditEvent) => {
+        if (signal.aborted) return;
         if (event.type === "pass") {
           setPassStates((prev) => {
             const next = [...prev];
@@ -252,13 +708,15 @@ export default function Home() {
           });
           return;
         }
+        if (event.type === "retry") {
+          setRetryingAudit(true);
+          setPassStates(Array(7).fill("pending"));
+          return;
+        }
         if (event.type === "result") {
-          setReport(event.report);
-          setPhase("done");
+          completeReport(event.report, source);
           sawTerminal = true;
-          setPendingSessionId(null);
-          removeSessionValue(PENDING_DOC_KEY);
-          removeSessionValue(PENDING_SESSION_KEY);
+          clearPaymentRecovery();
           return;
         }
 
@@ -284,6 +742,7 @@ export default function Home() {
 
       for (;;) {
         const { done, value } = await reader.read();
+        if (signal.aborted) return;
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -304,12 +763,13 @@ export default function Home() {
         setPhase("error");
       }
     } catch {
+      if (signal.aborted) return;
       setError(
         "We couldn't reach the audit service. Your document and existing payment are still available in this tab - please try again, and do not pay twice.",
       );
       setPhase("error");
     } finally {
-      runningRef.current = false;
+      if (!signal.aborted) runningRef.current = false;
     }
   }
 
@@ -368,13 +828,13 @@ export default function Home() {
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <button
             onClick={runDemo}
-            disabled={phase === "running" || phase === "paying"}
-            className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
+            disabled={busy}
+            className="rounded bg-primary px-5 py-2.5 text-sm font-semibold text-background hover:brightness-110 disabled:opacity-40"
           >
             Watch the free demo
           </button>
           <button
-            onClick={() => auditSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
+            onClick={() => window.document.getElementById("audit-document")?.focus()}
             className="rounded border border-accent/60 px-5 py-2.5 text-sm font-semibold text-accent hover:bg-accent/10"
           >
             Audit your document — {PRICE_DISPLAY}
@@ -437,14 +897,19 @@ export default function Home() {
         className="scroll-mt-6 rounded-lg border border-border-subtle bg-surface p-4"
       >
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">Audit a document</h2>
+          <h2 className="text-base font-semibold">
+            <label htmlFor="audit-document">Audit a document</label>
+          </h2>
           <span className="text-xs text-muted">
             One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
           </span>
         </div>
         <textarea
+          id="audit-document"
+          aria-describedby={isEmpty ? "audit-empty" : undefined}
           value={document}
-          onChange={(e) => setDocument(e.target.value)}
+          onChange={(e) => editDocument(e.target.value)}
+          readOnly={uploading || uploadCheckoutOpen}
           placeholder="Paste the document to audit…"
           spellCheck={false}
           className="h-56 w-full resize-y rounded border border-border-subtle bg-background p-3 text-sm leading-relaxed outline-none placeholder:text-muted focus:border-primary"
@@ -453,8 +918,8 @@ export default function Home() {
           {isSample ? (
             <button
               onClick={runDemo}
-              disabled={phase === "running" || phase === "paying"}
-              className="rounded bg-primary px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40"
+              disabled={busy}
+              className="rounded bg-primary px-5 py-2 text-sm font-semibold text-background hover:brightness-110 disabled:opacity-40"
             >
               Run free demo replay
             </button>
@@ -462,7 +927,7 @@ export default function Home() {
             <button
               onClick={startCheckout}
               disabled={!canAct}
-              className="rounded bg-accent px-5 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded bg-accent px-5 py-2 text-sm font-semibold text-background hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {phase === "paying" ? "Opening checkout…" : `Audit — ${PRICE_DISPLAY}`}
             </button>
@@ -478,10 +943,10 @@ export default function Home() {
           )}
           <button
             onClick={() => {
-              setDocument(SAMPLE_DOCUMENT);
+              editDocument(SAMPLE_DOCUMENT);
               setNotice(null);
             }}
-            disabled={phase === "running" || phase === "paying"}
+            disabled={busy}
             className="rounded border border-border-subtle px-4 py-2 text-sm text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
           >
             Load Sample Document
@@ -497,6 +962,59 @@ export default function Home() {
             {document.length.toLocaleString()} / {MAX_DOCUMENT_CHARS.toLocaleString()}
           </span>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <label className="relative inline-flex rounded border border-border-subtle px-4 py-2 text-sm focus-within:outline-2 focus-within:outline-primary has-disabled:opacity-40">
+            <span>{uploading ? "Reading document…" : "Upload document"}</span>
+            <input
+              type="file"
+              accept=".pdf,.docx,.pptx,.xlsx,.txt"
+              aria-describedby="upload-formats"
+              disabled={busy || !online}
+              className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void uploadDocument(file);
+              }}
+            />
+          </label>
+          <span id="upload-formats" className="text-xs text-muted">PDF, Word, PowerPoint, Excel, or TXT · up to 15 MB</span>
+          {upload && sourceSegments && (
+            <span role="status" className="max-w-full break-words rounded-full border border-primary/60 px-2.5 py-0.5 text-xs text-primary">
+              {upload.fileName} · {upload.format.toUpperCase()} · {sourceSegments.length} {sourceSegments.length === 1 ? "segment" : "segments"}
+            </span>
+          )}
+        </div>
+        {uploading && <p role="status" className="mt-2 text-sm text-muted">Reading document…</p>}
+        {uploadError && <p role="alert" className="mt-2 text-sm text-accent">{uploadError}</p>}
+        {upload?.warnings.map((warning) => <p key={warning} className="mt-2 text-sm text-muted">{warning}</p>)}
+        {uploadCheckoutOpen && (
+          <div className="mt-2 text-sm text-muted">
+            <p role="status">Finish or cancel checkout in the new window. Keep this tab open to retain your source locations and draft history.</p>
+            <button type="button" className="mt-1 text-primary underline" onClick={() => {
+              checkoutCleanupRef.current?.();
+              setUploadCheckoutOpen(false);
+              setPhase("idle");
+              setNotice("Checkout window closed. If you paid, check your Stripe receipt before starting another checkout.");
+            }}>
+              Return to editor
+            </button>
+          </div>
+        )}
+        {isEmpty && (
+          <p id="audit-empty" className="mt-2 text-sm text-muted">
+            Paste a document to start an audit, or load the synthetic sample to try the free demo.
+          </p>
+        )}
+        <p role="status" className={online ? "sr-only" : "mt-2 text-sm text-accent"}>
+          {!online && "You’re offline. Reconnect to run a paid audit. The free demo still works."}
+        </p>
+        <p role="status" className="sr-only">
+          {phase === "paying" && "Opening checkout…"}
+          {phase === "running" &&
+            (isDemoResult ? "Replaying precomputed audit" : "Running audit")}
+          {phase === "done" && "Audit report ready."}
+        </p>
         {isSample && (
           <p className="mt-2 text-xs text-muted">
             This is the bundled synthetic sample. Its audit is precomputed and replays for free
@@ -509,15 +1027,32 @@ export default function Home() {
             Trim it down and the audit button will re-enable.
           </p>
         )}
-        {notice && <p className="mt-2 text-sm text-primary">{notice}</p>}
+        {notice && <p role="status" className="mt-2 text-sm text-primary">{notice}</p>}
+        {activeJobId && phase === "error" && (
+          <button type="button" disabled={!online} onClick={() => void resumeBackgroundAudit(activeJobId)}
+            className="mt-2 rounded border border-primary/60 px-3 py-1.5 text-sm font-semibold text-primary disabled:opacity-40">
+            Reconnect to background audit
+          </button>
+        )}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+          <p className="text-xs text-muted">
+            Zero-retention default: documents and reports stay in your browser and are not stored on our servers.
+          </p>
+          <button type="button" onClick={deleteMyData}
+            className="rounded border border-border-subtle px-3 py-1.5 text-xs font-semibold hover:border-primary">
+            Delete my data
+          </button>
+        </div>
+        <p role="status" className={deletionNotice ? "mt-2 text-sm text-primary" : "sr-only"}>{deletionNotice}</p>
       </section>
 
       {/* ---------- Progress ---------- */}
       {phase === "running" && (
         <section className="mt-6 rounded-lg border border-border-subtle bg-surface p-4">
           <h2 className="text-sm font-semibold">
-            {isDemoResult ? "Replaying precomputed audit" : "Running audit"}
+            {resumedJob ? "Resumed background audit..." : activeJobId ? "Running background audit" : isDemoResult ? "Replaying precomputed audit" : "Running audit"}
           </h2>
+          {retryingAudit && <p role="status" className="mt-2 text-sm text-accent">The first attempt failed. Retrying audit once before requesting a refund if needed.</p>}
           <ol className="mt-3 space-y-1.5">
             {PASS_LABELS.map((label, i) => (
               <li key={label} className="flex items-center gap-2 text-sm">
@@ -544,7 +1079,7 @@ export default function Home() {
 
       {/* ---------- Error ---------- */}
       {phase === "error" && error && (
-        <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+        <section role="alert" className="mt-6 rounded-lg border border-accent/50 bg-surface p-4 text-sm">
           <h2 className="font-semibold text-accent">Something needs your attention</h2>
           <p className="mt-1 leading-relaxed">{error}</p>
         </section>
@@ -554,7 +1089,7 @@ export default function Home() {
       {phase === "done" && report && (
         <>
           {isDemoResult && (
-            <section className="mt-6 rounded-lg border border-accent/50 bg-accent/10 p-4 text-sm">
+            <section className="mt-6 rounded-lg border border-accent/50 bg-surface p-4 text-sm">
               <span className="font-semibold text-accent">Precomputed demonstration.</span>{" "}
               This is the stored result of a real audit of the synthetic sample memo, replayed
               without calling the model. A paid audit runs the full pipeline live on your
@@ -564,21 +1099,48 @@ export default function Home() {
           <section className="mt-6 rounded-lg border border-primary/40 bg-surface p-4">
             <h2 className="text-sm font-semibold text-primary">Decision risk summary</h2>
             <p className="mt-2 text-sm leading-relaxed">{report.fragilitySummary}</p>
+            {!reportSource && <p className="mt-2 text-sm text-muted">
+              This tab resumed without the original document. Verified excerpts are available, but original source locations are not.
+            </p>}
             <p className="mt-3 text-xs text-muted">
               {report.claims.length} claims · audit ran in {(report.elapsedMs / 1000).toFixed(1)}s
               {isDemoResult ? " (original run)" : ""} · citations verified{" "}
               {report.verifierStats.passed}/{report.verifierStats.checked} · Rubric v
               {report.rubricVersion}
             </p>
+            <div role="group" aria-label="Export report" className="mt-4 flex flex-wrap gap-2">
+              {([
+                ["docx", "Export Word (.docx)"],
+                ["pdf", "Export PDF"],
+                ["csv", "Export CSV"],
+                ["json", "Export JSON"],
+              ] as const).map(([format, label]) => (
+                <button key={format} type="button" onClick={() => void exportReport(format)}
+                  aria-label={format === "json" ? "Export JSON — Download report (JSON)" : undefined}
+                  disabled={Boolean(exporting)}
+                  className="rounded border border-primary/60 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-50">
+                  {label}
+                </button>
+              ))}
+            </div>
+            {exporting && <p role="status" className="mt-2 text-sm text-muted">Preparing export…</p>}
+            {exportError && <p role="alert" className="mt-2 text-sm text-accent">{exportError}</p>}
           </section>
 
-          <section className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface">
+          <section
+            aria-label="Audit claims"
+            tabIndex={0}
+            className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface"
+          >
             <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border-subtle text-xs uppercase tracking-wide text-muted">
                   <th className="px-4 py-3 font-medium">Claim</th>
                   <th className="px-4 py-3 font-medium">Type</th>
-                  <th className="px-4 py-3 font-medium">
+                  <th
+                    aria-sort={sortMode === "rank" ? "none" : sortMode === "impact-desc" ? "descending" : "ascending"}
+                    className="px-4 py-3 font-medium"
+                  >
                     <button onClick={cycleSort} className="uppercase tracking-wide hover:text-primary">
                       Impact {sortMode === "rank" ? "⇅" : sortMode === "impact-desc" ? "↓" : "↑"}
                     </button>
@@ -593,18 +1155,50 @@ export default function Home() {
                     claim={claim}
                     expanded={expanded.has(claim.id)}
                     onToggle={() => toggleRow(claim.id)}
+                    source={reportSource}
+                    onViewCitation={setCitationLocations}
                   />
                 ))}
               </tbody>
             </table>
           </section>
+          <AssumptionMap claims={report.claims} document={reportSource?.text ?? ""} />
+          <SpreadsheetLink document={reportSource?.text ?? ""} />
+          <OutsideEvidence claims={report.claims} offline={!online} />
+          <section aria-labelledby="draft-comparison" className="mt-6 rounded-lg border border-border-subtle bg-surface p-4">
+            <h2 id="draft-comparison" className="text-sm font-semibold text-primary">What changed since the last draft?</h2>
+            <p className="mt-2 text-sm text-muted">
+              {importedReport ? "Comparing with the imported draft." : previousReport
+                ? "Comparing with the last completed audit in this tab."
+                : "Run another audit in this tab or choose an exported JSON report to compare."}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className="relative inline-flex rounded border border-border-subtle px-3 py-1.5 text-sm focus-within:outline-2 focus-within:outline-primary has-disabled:opacity-40">
+                <span>Compare with previous draft (.json)</span>
+                <input type="file" accept=".json,application/json" disabled={comparing}
+                  className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    if (file) void importPreviousReport(file);
+                  }} />
+              </label>
+              {importedReport && <button type="button" disabled={comparing} className="px-2 py-1 text-sm text-primary underline"
+                onClick={() => { setImportedReport(null); setComparisonError(null); }}>Clear imported draft</button>}
+            </div>
+            {comparing && <p role="status" className="mt-2 text-sm text-muted">Reading previous draft…</p>}
+            {comparisonError && <p role="alert" className="mt-2 text-sm text-accent">{comparisonError}</p>}
+            {diff && <DraftChanges diff={diff} />}
+          </section>
         </>
       )}
 
       {rubricOpen && <RubricModal onClose={() => setRubricOpen(false)} />}
+      {citationLocations && <SourceViewer locations={citationLocations} onClose={() => setCitationLocations(null)} />}
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
+        <p><Link href="/accuracy" className="text-primary underline underline-offset-4">Accuracy</Link></p>
         <p>
           Documents are processed in memory and never stored on our servers. Checkout recovery
           uses this browser tab&apos;s session storage.
@@ -632,15 +1226,65 @@ function StepCard({ n, title, body }: { n: string; title: string; body: string }
   );
 }
 
+function DraftChanges({ diff }: { diff: ReportDiff }) {
+  const { summary, added, removed, changed, unchangedCount } = diff;
+  return (
+    <div className="mt-4 space-y-3 text-sm">
+      <p role="status">
+        {summary.added} added · {summary.removed} removed · {summary.statusChanged} status changed · {summary.changed} changed overall · {unchangedCount} unchanged
+      </p>
+      {!summary.added && !summary.removed && !summary.changed && <p className="text-muted">No claim changes found.</p>}
+      {([
+        ["Added claims", added],
+        ["Removed claims", removed],
+      ] as const).map(([title, claims]) => claims.length > 0 && (
+        <div key={title}>
+          <h3 className="font-semibold">{title}</h3>
+          <ul className="ml-4 list-disc space-y-1">
+            {claims.map((claim, index) => <li key={`${claim.id}-${index}`} className="break-words">{claim.text} — {claim.status}</li>)}
+          </ul>
+        </div>
+      ))}
+      {changed.length > 0 && (
+        <div>
+          <h3 className="font-semibold">Changed claims</h3>
+          <ul className="mt-1 space-y-2">
+            {changed.map(({ previous, current, previousStatus, currentStatus, previousScore, currentScore, evidenceChanged }, index) => (
+              <li key={`${current.id}-${index}`} className="break-words rounded border border-border-subtle p-3">
+                <p className="font-medium">{current.text}</p>
+                {previous.text !== current.text && <p className="text-muted">Previous wording: {previous.text}</p>}
+                {previous.type !== current.type && <p>Category: {previous.type} → {current.type}</p>}
+                <p>Status: {previousStatus === currentStatus ? currentStatus : `${previousStatus} → ${currentStatus}`}</p>
+                {evidenceChanged && <p>Verified evidence changed.</p>}
+                {previousScore !== currentScore && (
+                  <>
+                    <p className="text-muted">Previous rubric score: {previousScore}</p>
+                    <p className="text-muted">Current rubric score: {currentScore}</p>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ClaimRow({
   claim,
   expanded,
   onToggle,
+  source,
+  onViewCitation,
 }: {
   claim: LedgerClaim;
   expanded: boolean;
   onToggle: () => void;
+  source: AuditSource | null;
+  onViewCitation: (locations: CitationLocation[]) => void;
 }) {
+  const detailsId = useId();
   return (
     <>
       <tr
@@ -648,8 +1292,18 @@ function ClaimRow({
         className="cursor-pointer border-b border-border-subtle last:border-b-0 hover:bg-surface-raised"
       >
         <td className="px-4 py-3">
-          <span className="mr-2 text-xs text-muted">{expanded ? "▾" : "▸"}</span>
-          {claim.text}
+          <button
+            aria-expanded={expanded}
+            aria-controls={expanded ? detailsId : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle();
+            }}
+            className="text-left"
+          >
+            <span aria-hidden="true" className="mr-2 text-xs text-muted">{expanded ? "▾" : "▸"}</span>
+            {claim.text}
+          </button>
         </td>
         <td className="whitespace-nowrap px-4 py-3 text-muted">{claim.type}</td>
         <td className="px-4 py-3 capitalize">{claim.rubric.decisionImpact}</td>
@@ -662,7 +1316,7 @@ function ClaimRow({
         </td>
       </tr>
       {expanded && (
-        <tr className="border-b border-border-subtle bg-background/60 last:border-b-0">
+        <tr id={detailsId} className="border-b border-border-subtle bg-background/60 last:border-b-0">
           <td colSpan={4} className="px-4 py-4 sm:px-6">
             <div className="grid gap-4 text-sm md:grid-cols-2">
               <div>
@@ -701,9 +1355,8 @@ function ClaimRow({
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
                     Source sentence
                   </h3>
-                  <blockquote className="mt-2 border-l-2 border-primary/60 pl-3 text-sm italic text-foreground/90">
-                    “{claim.sourceSentence}”
-                  </blockquote>
+                  <CitationQuote text={claim.sourceSentence} source={source} onView={onViewCitation}
+                    className="mt-2 border-l-2 border-primary/60 pl-3 text-sm italic text-foreground/90" />
                 </div>
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -715,9 +1368,8 @@ function ClaimRow({
                     <ul className="mt-2 space-y-2">
                       {claim.supportPassages.map((p, i) => (
                         <li key={i}>
-                          <blockquote className="border-l-2 border-ok/60 pl-3 text-sm italic text-foreground/90">
-                            “{p}”
-                          </blockquote>
+                          <CitationQuote text={p} source={source} onView={onViewCitation}
+                            className="border-l-2 border-ok/60 pl-3 text-sm italic text-foreground/90" />
                         </li>
                       ))}
                     </ul>
@@ -734,12 +1386,10 @@ function ClaimRow({
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-accent">
                       Contradiction
                     </h3>
-                    <blockquote className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic">
-                      “{claim.contradiction.passageA}”
-                    </blockquote>
-                    <blockquote className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic">
-                      “{claim.contradiction.passageB}”
-                    </blockquote>
+                    <CitationQuote text={claim.contradiction.passageA} source={source} onView={onViewCitation}
+                      className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic" />
+                    <CitationQuote text={claim.contradiction.passageB} source={source} onView={onViewCitation}
+                      className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic" />
                     <p className="mt-2 text-xs text-muted">{claim.contradiction.explanation}</p>
                   </div>
                 )}
@@ -760,6 +1410,83 @@ function ClaimRow({
   );
 }
 
+function locateCitation(text: string, source: AuditSource): CitationLocation[] {
+  const match = findCitationInSegments(text, source.segments);
+  if (match) return [match];
+  const wholeDocument: SourceSegment = {
+    id: "document", kind: "paragraph", label: "Document", text: source.text,
+    startOffset: 0, endOffset: source.text.length,
+  };
+  const spanning = findCitationInSegments(text, [wholeDocument]);
+  if (!spanning) return [];
+  return source.segments.flatMap((segment) => {
+    const start = Math.max(spanning.matchStart, segment.startOffset);
+    const end = Math.min(spanning.matchEnd, segment.endOffset);
+    return start < end ? [{ segment, matchStart: start - segment.startOffset, matchEnd: end - segment.startOffset }] : [];
+  });
+}
+
+function CitationQuote({ text, source, onView, className }: {
+  text: string;
+  source: AuditSource | null;
+  onView: (locations: CitationLocation[]) => void;
+  className: string;
+}) {
+  const locations = source ? locateCitation(text, source) : [{
+    segment: { id: "excerpt", kind: "paragraph" as const, label: "Verified excerpt", text, startOffset: 0, endOffset: text.length },
+    matchStart: 0, matchEnd: text.length,
+  }];
+  if (!locations.length) return null;
+  return (
+    <blockquote className={className}>
+      <button type="button" aria-label={`View citation in source: ${text}`}
+        onClick={() => onView(locations)} className="text-left underline decoration-dotted underline-offset-4">
+        “{text}”
+      </button>
+    </blockquote>
+  );
+}
+
+function SourceViewer({ locations, onClose }: { locations: CitationLocation[]; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const highlightRef = useRef<HTMLElement>(null);
+  const labelId = useId();
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    const highlight = highlightRef.current;
+    if (highlight) {
+      dialog.scrollTop += highlight.getBoundingClientRect().top - dialog.getBoundingClientRect().top - dialog.clientHeight / 2;
+    }
+  }, []);
+  return (
+    <dialog ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={labelId} onClose={onClose}
+      className="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-lg border border-border-subtle bg-surface text-foreground backdrop:bg-black/70">
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border-subtle bg-surface px-6 py-4">
+        <div>
+          <h2 id={labelId} className="text-lg font-semibold">Source Viewer</h2>
+          {locations.length === 1 && <h3 className="break-words text-sm font-semibold text-primary">{locations[0].segment.label}</h3>}
+        </div>
+        <button type="button" onClick={() => dialogRef.current?.close()}
+          className="rounded border border-border-subtle px-3 py-1 text-sm hover:border-primary">Close</button>
+      </div>
+      <div className="space-y-4 p-6">
+        {locations.map(({ segment, matchStart, matchEnd }, index) => (
+          <section key={segment.id}>
+            {locations.length > 1 && <h3 className="mb-2 break-words text-sm font-semibold text-primary">{segment.label}</h3>}
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+              {segment.text.slice(0, matchStart)}
+              <mark ref={index === 0 ? highlightRef : undefined} className="rounded bg-[#f9d67a] text-background">{segment.text.slice(matchStart, matchEnd)}</mark>
+              {segment.text.slice(matchEnd)}
+            </p>
+          </section>
+        ))}
+      </div>
+    </dialog>
+  );
+}
+
 function RubricField({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex gap-2">
@@ -770,18 +1497,26 @@ function RubricField({ label, value }: { label: string; value: string }) {
 }
 
 function RubricModal({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const labelId = useId();
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      onClick={onClose}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={labelId}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+      className="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-lg border border-border-subtle bg-surface text-foreground backdrop:bg-black/70"
     >
-      <div
-        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border-subtle bg-surface p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="p-6">
         <div className="flex items-start justify-between">
-          <h2 className="text-lg font-semibold">Rubric v1.0</h2>
-          <button onClick={onClose} className="text-muted hover:text-foreground" aria-label="Close">
+          <h2 id={labelId} className="text-lg font-semibold">Rubric v1.0</h2>
+          <button onClick={() => dialogRef.current?.close()} className="text-muted hover:text-foreground" aria-label="Close">
             ✕
           </button>
         </div>
@@ -793,7 +1528,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
           <RubricDef
             name="Evidence present"
             values="yes / partial / none found in 3 passes"
-            detail="Whether verified passages elsewhere in the document establish the claim. A claim only earns the absence label after three independent search passes (semantic, adversarial, section sweep) find no verifiable passage."
+            detail="Whether verified passages elsewhere in the document establish the claim. A claim only earns the absence label after three independent searches find no qualifying evidence. For quantified claims, related passages that do not establish the number do not count."
           />
           <RubricDef
             name="Support directness"
@@ -837,7 +1572,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
             involves this claim.
           </li>
           <li>
-            <span className="text-foreground">No support found</span> — no verified passage
+            <span className="text-foreground">No support found</span> — no qualifying support
             across all three search passes.
           </li>
           <li>
@@ -855,7 +1590,7 @@ function RubricModal({ onClose }: { onClose: () => void }) {
           folded to ASCII). A citation that fails this check is never rendered.
         </p>
       </div>
-    </div>
+    </dialog>
   );
 }
 

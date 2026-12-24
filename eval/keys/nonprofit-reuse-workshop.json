@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Nonprofit program plan: Repair workshop.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Visitors can attend without bringing their own tools."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The workshop will divert more waste than the municipal recycling program."
+    }
+  ],
+  "contradictions": []
+}

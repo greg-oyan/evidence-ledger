@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Technical proposal: Accessibility lint checks
+
+Warnings will be visible on pull requests. The linter will catch every accessibility problem.
+
+The workflow publishes each warning as an annotation against the affected line.
+
+The tool scans source patterns. The proposal does not describe checks that require browser interaction or assistive technology.
