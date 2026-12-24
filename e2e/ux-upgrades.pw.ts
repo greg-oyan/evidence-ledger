@@ -177,7 +177,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const palette = page.getByRole("dialog", { name: "Command palette" });
       const accuracy = palette.getByText("View Accuracy page", { exact: true });
       try {
-        await page.keyboard.press("Control+k");
+        await page.getByRole("button", { name: "Search (⌘K)", exact: true }).click();
         await expect(accuracy).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(palette).toBeHidden();
