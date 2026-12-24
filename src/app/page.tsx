@@ -888,7 +888,7 @@ export default function Home() {
       disabled: busy && (command.id === "demo" || command.id === "sample"),
       action: landingActions[command.id],
     })),
-    { id: "accuracy", label: "View Accuracy page", keywords: "evaluation", action: () => router.push("/accuracy") },
+    ...(!busy ? [{ id: "accuracy", label: "View Accuracy page", keywords: "evaluation", action: () => router.push("/accuracy") }] : []),
     { id: "shortcuts", label: "Keyboard shortcuts (?)", shortcut: "?", action: () => setKeyboardDialog("shortcuts") },
     ...(report?.claims ?? []).map((claim) => ({
       id: `claim-${claim.id}`, label: claim.text, keywords: `${claim.status} ${claim.type} ${claim.rubric.decisionImpact}`,

@@ -141,6 +141,34 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.getByRole("textbox", { name: "Audit a document" })).toBeFocused();
     });
 
+    test("does not offer navigation to Accuracy while checkout is in flight", async ({ page }) => {
+      let finishCheckout!: () => void;
+      const checkoutPending = new Promise<void>((resolve) => { finishCheckout = resolve; });
+      await page.route("**/api/checkout", async (route) => {
+        await checkoutPending;
+        await route.fulfill({ status: 503, json: { message: "Checkout is temporarily unavailable." } });
+      });
+      await page.goto("/");
+      const palette = page.getByRole("dialog", { name: "Command palette" });
+      const accuracy = palette.getByText("View Accuracy page", { exact: true });
+      try {
+        await page.keyboard.press("Control+k");
+        await expect(accuracy).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(palette).toBeHidden();
+        await page.getByRole("textbox", { name: "Audit a document", exact: true }).fill(SAMPLE_DOCUMENT + "\n");
+        await page.getByRole("button", { name: /^Audit —/ }).click();
+        await expect(page.getByRole("button", { name: "Opening checkout…" })).toBeDisabled();
+        await page.keyboard.press("Control+k");
+        await expect(palette).toBeVisible();
+        await expect(accuracy).toHaveCount(0);
+      } finally {
+        finishCheckout();
+      }
+      await expect(accuracy).toBeVisible();
+      await expect(page).toHaveURL("/");
+    });
+
     test("retries checkout errors without changing the pasted document and can dismiss the error", async ({ page }) => {
       let attempts = 0;
       await page.route("**/api/checkout", async (route) => {
