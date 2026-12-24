@@ -79,11 +79,13 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const headingId = useId();
+  const listboxId = `${headingId}-results`;
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const results = entries.filter(({ label, keywords }) => matches(query, `${label} ${keywords ?? ""}`));
   const enabled = results.filter(({ disabled }) => !disabled);
-  const current = enabled[selected];
+  const activeIndex = Math.min(selected, enabled.length - 1);
+  const current = enabled[activeIndex];
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -103,6 +105,8 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
       </div>
       <label className="sr-only" htmlFor={`${headingId}-query`}>Search actions and claims</label>
       <input ref={input} id={`${headingId}-query`} value={query} placeholder="Search actions and claims…"
+        role="combobox" aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls={listboxId}
+        aria-activedescendant={current ? `${listboxId}-${current.id}` : undefined}
         onChange={(event) => {
           setQuery(event.target.value);
           setSelected(0);
@@ -111,29 +115,26 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
           if (!enabled.length) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            const next = (selected + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length;
+            const next = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length;
             setSelected(next);
-            window.document.getElementById(`${headingId}-${enabled[next].id}`)?.scrollIntoView({ block: "nearest" });
+            window.document.getElementById(`${listboxId}-${enabled[next].id}`)?.scrollIntoView({ block: "nearest" });
           } else if (event.key === "Enter" && current) {
             event.preventDefault();
             select(current);
           }
         }}
         className="mb-3 w-full rounded border border-border-subtle bg-background p-3 text-sm placeholder:text-muted" />
-      {results.length ? (
-        <ul className="space-y-1">
-          {results.map((entry) => (
-            <li key={entry.id}>
-              <button type="button" id={`${headingId}-${entry.id}`} disabled={entry.disabled}
-                className={`flex min-h-[44px] w-full items-start justify-between gap-2 rounded border px-3 py-2 text-left text-sm hover:border-primary/50 disabled:opacity-50 ${current === entry ? "border-primary/50 bg-primary/10" : "border-transparent"}`}
-                onClick={() => select(entry)}>
-                <span className="min-w-0 break-words">{entry.label}{entry.detail}</span>
-                <kbd className="shrink-0 text-xs text-muted">{entry.shortcut ?? "Enter"}</kbd>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : <p role="status" className="px-2 py-3 text-sm text-muted">No matching actions or claims. Try a different search.</p>}
+      <ul id={listboxId} role="listbox" aria-label="Matching actions and claims" hidden={!results.length} className="space-y-1">
+        {results.map((entry) => (
+          <li key={entry.id} id={`${listboxId}-${entry.id}`} role="option" aria-selected={current === entry} aria-disabled={entry.disabled}
+            className={`flex min-h-[44px] w-full items-start justify-between gap-2 rounded border px-3 py-2 text-left text-sm ${entry.disabled ? "opacity-50" : "cursor-pointer hover:border-primary/50"} ${current === entry ? "border-primary/50 bg-primary/10" : "border-transparent"}`}
+            onClick={() => { if (!entry.disabled) select(entry); }}>
+            <span className="min-w-0 break-words">{entry.label}{entry.detail}</span>
+            <kbd className="shrink-0 text-xs text-muted">{entry.shortcut ?? "Enter"}</kbd>
+          </li>
+        ))}
+      </ul>
+      {!results.length && <p role="status" className="px-2 py-3 text-sm text-muted">No matching actions or claims. Try a different search.</p>}
     </dialog>
   );
 }
