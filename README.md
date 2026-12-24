@@ -44,7 +44,7 @@ npx playwright test
 ## Limits and export
 
 - The audit reviews text, up to 60,000 characters and subject to the
-  audit token budget. It does not check claims against outside sources or prove
+  audit token budget. It does not check outside sources automatically or prove
   that a claim is false. Read each quoted passage in context before deciding.
 - Upload supports PDF, DOCX, PPTX, XLSX, and UTF-8 TXT. The application accepts
   files up to 15 MB when self-hosted; Vercel's function request limit is 4.5 MB
@@ -68,6 +68,35 @@ npx playwright test
 - **Delete my data** clears the editor, reports, and checkout recovery in this
   tab. It does not remove downloaded files or reverse a payment.
 - An already loaded demo can replay offline; checkout and live audits need a connection.
+
+## Assumption engine
+
+- **Assumption map:** Verified passages can suggest claim-to-claim links. They
+  are not proof of causal dependence. Add or remove links in the tab, then
+  select a premise to see every downstream claim to revisit if it fails.
+- **Spreadsheet link:** Load a separate .xlsx model after an audit. The workbook
+  stays in the browser. Equal values are candidates, not proof of a link; select
+  the intended cell to check for a mismatch. Hardcoded cells and numeric literals
+  in formulas are flagged without assuming they are incorrect. The model is
+  limited to 5 MB and 10,000 cells. Recalculation supports numeric arithmetic,
+  percentages, cell and bounded range references, and ABS, AVERAGE, MAX, MIN,
+  PRODUCT and SUM. Excel caches are checked to floating-point tolerance; unsupported
+  formulas are not replaced with cached results. This is not a general Excel
+  replacement (no names, tables, macros, array formulas, or external workbooks).
+  This does not change the existing document upload behavior for spreadsheets.
+- **Stress test:** Set a threshold for a verified output cell. The worker runs
+  3,000 seeded, independent uniform draws within the ranges you enter, ranks
+  numeric inputs by one-at-a-time conclusion flips, and reports joint flips.
+  Counts describe those chosen ranges, not real-world probabilities or causal
+  effects. The model, links and trials are cleared with the report.
+- **Outside evidence:** Off by default. Set `EVIDENCE_LEDGER_OUTSIDE_EVIDENCE=1`
+  on a local or self-hosted Node deployment to make the opt-in control available.
+  No key or paid search services are required ($0/month in added service fees on
+  an existing host). The reviewer chooses the public search terms and any linked
+  English Wikipedia articles to fetch; the private document and selected claim
+  are not sent. Fetched introductory passages are verified by string matching.
+  The reviewer chooses each relationship; a limited search result is neither a
+  systematic review nor proof of absence. Only the current tab holds the trail.
 
 ## Paid audit retry and background jobs
 
