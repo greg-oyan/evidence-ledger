@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Compliance memo: Records hold workflow.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The records team receives a notice after a hold is entered."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The workflow satisfies all applicable retention obligations."
+    }
+  ],
+  "contradictions": []
+}

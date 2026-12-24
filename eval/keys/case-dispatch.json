@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Business case: Move dispatch to a shared queue.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Dispatchers can see a timestamp for each request."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The shared queue will remove the need for overtime."
+    }
+  ],
+  "contradictions": []
+}

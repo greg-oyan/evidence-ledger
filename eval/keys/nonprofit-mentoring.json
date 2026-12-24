@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Nonprofit program plan: Peer mentoring.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Mentors have a named escalation contact."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The program will retain all incoming participants."
+    }
+  ],
+  "contradictions": []
+}

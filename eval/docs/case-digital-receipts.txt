@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Business case: Optional digital receipts
+
+Customers can still request a paper receipt. Digital receipts will improve customer satisfaction.
+
+The checkout flow includes a print option regardless of whether an email address is supplied.
+
+The proposal anticipates collecting feedback after rollout but offers no current preference data.

@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Nonprofit operating plan: Pantry pickup.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Walk-up pickup remains available."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The new layout will prevent anyone from waiting outside."
+    }
+  ],
+  "contradictions": []
+}

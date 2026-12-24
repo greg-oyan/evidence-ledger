@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Grant application: Oral history archive.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Participants can withdraw their recordings before publication."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The collection will represent every local community."
+    }
+  ],
+  "contradictions": []
+}

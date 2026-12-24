@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Business case: Stock critical spares
+
+The proposed inventory can be accessed during an emergency closure. Holding local spares is cheaper than using emergency delivery.
+
+The access procedure gives the on-call technician a key to the external stockroom.
+
+The proposal lists candidate parts but does not include demand, carrying costs, or courier rates. The reviewer is asked to approve a limited trial.

@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Internal memo: Service desk escalation
+
+The duty lead can reopen a closed ticket. Most unresolved tickets are closed by mistake.
+
+The draft permissions table grants the duty-lead role access to the Reopen action.
+
+The proposal includes no historical ticket review. The immediate decision is whether to trial the escalation route on the general queue.

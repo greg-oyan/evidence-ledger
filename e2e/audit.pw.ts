@@ -42,6 +42,17 @@ async function submitDocument(page: Page) {
   await page.getByRole("button", { name: /^Audit —/ }).click();
 }
 
+test("replays the free synthetic audit without starting checkout", async ({ page }) => {
+  await page.route("**/api/{audit,checkout}", () => {
+    throw new Error("The free demo should not call the paid audit or checkout API.");
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Watch the free demo" }).click();
+  await expect(page.getByRole("heading", { name: "Decision risk summary" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/stored result of a real audit of the synthetic sample memo/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /net revenue retention is 124%/ })).toBeVisible();
+});
+
 test("pastes a document, returns from checkout, and renders the audit report", async ({ page }) => {
   await stubPaidAudit(page);
   await page.goto("/");

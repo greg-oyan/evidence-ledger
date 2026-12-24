@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Grant application: Stream sampling
+
+Every sample container will carry a site identifier. The program will identify the principal source of downstream contamination.
+
+The field protocol requires crews to apply the site-code label before collecting water.
+
+The sampling map is designed to compare upstream and downstream readings, not to attribute the source of a change. The application seeks resources for a screening survey.

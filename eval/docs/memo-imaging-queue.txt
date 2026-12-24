@@ -1,0 +1,9 @@
+SYNTHETIC EVALUATION DOCUMENT — DRAFT PENDING GREG'S APPROVAL
+
+Operations memo: Imaging request queue
+
+Imaging requests will have a named owner at intake. The change will eliminate duplicate requests.
+
+The intake form rejects a new request unless the duty coordinator selects an owner from the roster.
+
+The change log describes assignment, not duplicate detection. The operations team is requesting permission to pilot the form on the main queue before changing the secondary queue.

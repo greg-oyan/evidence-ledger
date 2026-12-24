@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Program budget: Equipment lending.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "The request includes supplies for cleaning returned equipment."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "Supplier donations will cover the initial equipment purchases."
+    }
+  ],
+  "contradictions": []
+}

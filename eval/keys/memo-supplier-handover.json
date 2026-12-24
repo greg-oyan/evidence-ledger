@@ -1,0 +1,17 @@
+{
+  "status": "pending_greg_approval",
+  "description": "Draft key for review: Transition memo: Supplier handover.",
+  "supported": [
+    {
+      "id": "corroborated-claim",
+      "quote": "Purchasing will retain access to the prior order archive."
+    }
+  ],
+  "unsupported": [
+    {
+      "id": "uncorroborated-claim",
+      "quote": "The handover will not disrupt deliveries."
+    }
+  ],
+  "contradictions": []
+}
