@@ -1,8 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import AssumptionMap from "./AssumptionMap";
+import { buildCitationIndex, CitationMarkers, CitationQuote, VerifiedSourceList, type AuditSource } from "./CitationMarker";
+import {
+  CommandPalette, KeyboardShortcuts, LANDING_COMMAND_PARAM, LANDING_COMMANDS, useCommandShortcuts,
+  type CommandEntry, type LandingCommand,
+} from "./CommandPalette";
 import OutsideEvidence from "./OutsideEvidence";
 import SpreadsheetLink from "./SpreadsheetLink";
 import { BACKGROUND_JOB_KEY, clearBackgroundJobId, waitForNextJobPoll, withBackgroundJobLock } from "@/lib/backgroundJobClient";
@@ -11,10 +17,9 @@ import sampleAuditFixture from "@/lib/fixtures/sample-audit.json";
 import type { PublicAuditJob } from "@/lib/jobs";
 import { parseExportedReport } from "@/lib/reportData";
 import { compareReports, type ReportDiff } from "@/lib/reportDiff";
-import { SAMPLE_DOCUMENT, SAMPLE_LABEL } from "@/lib/sample";
+import { SAMPLE_DOCUMENT, SAMPLE_EXCERPT, SAMPLE_LABEL } from "@/lib/sample";
 import {
   buildPlainTextSegments,
-  findCitationInSegments,
   type CitationLocation,
   type ParsedDocument,
   type SourceSegment,
@@ -39,6 +44,7 @@ const PASS_LABELS = [
   "Judge and contradict",
   "Report",
 ];
+const SUPPORT_SEARCH_LABELS = ["Semantic", "Adversarial", "Section sweep"];
 
 // Replay pacing for the precomputed demo (ms per pass; ~7s total).
 const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
@@ -48,15 +54,22 @@ const PENDING_SESSION_KEY = "el-pending-session";
 const CHECKOUT_RETURN_KEY = "el-checkout-return";
 const DELETE_MY_DATA = Symbol("delete-my-data");
 
-type AuditSource = { text: string; segments: SourceSegment[] };
 type UploadDetails = Pick<ParsedDocument, "fileName" | "format" | "warnings">;
 type ExportFormat = "docx" | "pdf" | "csv" | "json";
 
 type PassState = "pending" | "running" | "done";
 type Phase = "idle" | "paying" | "running" | "done" | "error";
-type SortMode = "rank" | "impact-desc" | "impact-asc";
+type SortMode = "rank" | "impact-desc" | "impact-asc" | "severity";
+type ClaimFilters = { status: DerivedStatus | ""; type: LedgerClaim["type"] | ""; impact: DecisionImpact | "" };
 
 const IMPACT_ORDER: Record<DecisionImpact, number> = { high: 0, medium: 1, low: 2 };
+const IMPACT_LABELS: Record<DecisionImpact, string> = { high: "High", medium: "Medium", low: "Low" };
+const DEFAULT_FILTERS: ClaimFilters = { status: "", type: "", impact: "" };
+const STATUS_ORDER: DerivedStatus[] = ["Contradicted", "No support found", "Weakly supported", "Supported", "Opinion (not scoreable)"];
+const SORT_LABELS: Record<SortMode, string> = {
+  rank: "Rank", "impact-desc": "Impact (High → Low)", "impact-asc": "Impact (Low → High)", severity: "Status severity",
+};
+const HEADER_BUTTON = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-primary/50 px-3 text-xs font-medium text-primary hover:bg-primary/10";
 
 const STATUS_STYLE: Record<DerivedStatus, string> = {
   Supported: "text-ok border-ok/40 bg-ok/10",
@@ -134,7 +147,17 @@ function downloadFile(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function claimMatches(claim: LedgerClaim, { status, type, impact }: ClaimFilters) {
+  return (!status || claim.status === status) && (!type || claim.type === type) &&
+    (!impact || claim.rubric.decisionImpact === impact);
+}
+
+function claimToggleId(claimId: string) {
+  return `claim-toggle-${claimId}`;
+}
+
 export default function Home() {
+  const router = useRouter();
   const [document, setDocument] = useState("");
   const [sourceSegments, setSourceSegments] = useState<SourceSegment[] | null>(null);
   const [upload, setUpload] = useState<UploadDetails | null>(null);
@@ -158,11 +181,15 @@ export default function Home() {
   const [deletionNotice, setDeletionNotice] = useState("");
   const [isDemoResult, setIsDemoResult] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkoutFailed, setCheckoutFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("rank");
+  const [filters, setFilters] = useState<ClaimFilters>(DEFAULT_FILTERS);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
+  const [keyboardDialog, setKeyboardDialog] = useCommandShortcuts();
+  const [jumpRequest, setJumpRequest] = useState<{ id: string } | null>(null);
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
   const runningRef = useRef(false);
   const demoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,6 +206,12 @@ export default function Home() {
     runningRef.current = false;
     checkoutCleanupRef.current?.();
   }, []);
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const toggle = window.document.getElementById(claimToggleId(jumpRequest.id));
+    toggle?.focus({ preventScroll: true });
+    toggle?.scrollIntoView({ block: "center" });
+  }, [jumpRequest]);
 
   const overLimit = document.length > MAX_DOCUMENT_CHARS;
   const isSample = document === SAMPLE_DOCUMENT;
@@ -188,6 +221,7 @@ export default function Home() {
   const comparisonReport = importedReport ?? previousReport;
   const diff = useMemo(() => report && comparisonReport ? compareReports(comparisonReport, report) : null,
     [comparisonReport, report]);
+  const citationIndex = useMemo(() => buildCitationIndex(report?.claims ?? [], reportSource), [report, reportSource]);
 
   // Handle returning from Stripe Checkout (?cs=...) or a canceled payment.
   // One-time hydration from the URL and sessionStorage (external systems);
@@ -261,8 +295,10 @@ export default function Home() {
     setComparisonError(null);
     setExportError(null);
     setError(null);
+    setCheckoutFailed(false);
     setNotice(null);
     setExpanded(new Set());
+    setFilters(DEFAULT_FILTERS);
     setSortMode("rank");
     setPassStates(Array(7).fill("pending"));
     setResumedJob(false);
@@ -423,7 +459,7 @@ export default function Home() {
     editDocument(SAMPLE_DOCUMENT);
     setIsDemoResult(true);
     setPhase("running");
-    auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollToAuditSection();
     let pass = 0;
     const advance = () => {
       setPassStates((prev) => {
@@ -442,6 +478,13 @@ export default function Home() {
     advance();
   }
 
+  function scrollToAuditSection() {
+    auditSectionRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "start",
+    });
+  }
+
   // Paid flow step 1: stash the document in this tab, send only its hash to
   // the server, and hand off to Stripe's hosted checkout page.
   async function startCheckout() {
@@ -453,6 +496,7 @@ export default function Home() {
     setPhase("paying");
     try {
       if (!storeSessionValue(PENDING_DOC_KEY, document)) {
+        setCheckoutFailed(true);
         setError(
           "This browser blocked checkout recovery storage. Enable session storage and try again so your document can survive the Stripe redirect.",
         );
@@ -462,6 +506,7 @@ export default function Home() {
       if (uploadedSource || lastCompletedReportRef.current) {
         popup = window.open("about:blank", "_blank");
         if (!popup) {
+          setCheckoutFailed(true);
           setError("Allow the checkout window to open and try again. Keeping this tab open preserves your source locations and draft comparison.");
           setPhase("error");
           return;
@@ -504,6 +549,7 @@ export default function Home() {
       if (signal.aborted) return;
       if (!response.ok || !body.url) {
         checkoutCleanupRef.current?.();
+        setCheckoutFailed(true);
         setError(body.message ?? "We couldn't start checkout. Please try again.");
         setPhase("error");
         return;
@@ -518,6 +564,7 @@ export default function Home() {
       if (signal.aborted) return;
       checkoutCleanupRef.current?.();
       popup?.close();
+      setCheckoutFailed(true);
       setPhase("error");
       setError("We couldn't start checkout. Your document is still in the editor. Please try again.");
     }
@@ -640,7 +687,7 @@ export default function Home() {
     setPhase("running");
     setPendingSessionId(checkoutSessionId);
     storeSessionValue(PENDING_SESSION_KEY, checkoutSessionId);
-    auditSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollToAuditSection();
     const source = { text: doc, segments: segments ?? buildPlainTextSegments(doc) };
     try {
       if (doc.length >= BACKGROUND_JOB_THRESHOLD_CHARS) {
@@ -773,19 +820,87 @@ export default function Home() {
     }
   }
 
-  const sortedClaims = useMemo(() => {
-    if (!report) return [];
-    if (sortMode === "rank") return report.claims;
+  const visibleClaims = useMemo(() => {
+    const matching = report?.claims.filter((claim) => claimMatches(claim, filters)) ?? [];
+    if (sortMode === "rank") return matching;
+    if (sortMode === "severity") {
+      return matching.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+    }
     const dir = sortMode === "impact-desc" ? 1 : -1;
-    return [...report.claims].sort(
+    return matching.sort(
       (a, b) =>
         dir * (IMPACT_ORDER[a.rubric.decisionImpact] - IMPACT_ORDER[b.rubric.decisionImpact]),
     );
-  }, [report, sortMode]);
+  }, [report, filters, sortMode]);
+  const statusCounts = useMemo(() => {
+    const counts = new Map<DerivedStatus, number>();
+    for (const claim of report?.claims ?? []) counts.set(claim.status, (counts.get(claim.status) ?? 0) + 1);
+    return counts;
+  }, [report]);
+  const claimTypes = useMemo(() => [...new Set(report?.claims.map(({ type }) => type))].sort(), [report]);
+  const hasFilters = Boolean(filters.status || filters.type || filters.impact);
 
   function cycleSort() {
-    setSortMode((m) => (m === "rank" ? "impact-desc" : m === "impact-desc" ? "impact-asc" : "rank"));
+    setSortMode((mode) => mode === "impact-desc" ? "impact-asc" : mode === "impact-asc" ? "rank" : "impact-desc");
   }
+
+  function jumpToEditor() {
+    window.document.getElementById("audit-document")?.focus();
+  }
+
+  function loadExample(text: string) {
+    editDocument(text);
+    setNotice(null);
+  }
+
+  function jumpToClaim(claim: LedgerClaim) {
+    if (!claimMatches(claim, filters)) setFilters(DEFAULT_FILTERS);
+    setExpanded((current) => new Set(current).add(claim.id));
+    setJumpRequest({ id: claim.id });
+  }
+
+  const landingActions: Record<LandingCommand, () => void> = {
+    demo: runDemo,
+    sample: () => {
+      if (busy || runningRef.current) return;
+      loadExample(SAMPLE_DOCUMENT);
+      jumpToEditor();
+    },
+    editor: jumpToEditor,
+    rubric: () => setRubricOpen(true),
+  };
+  const runLandingCommand = useEffectEvent((id: LandingCommand) => landingActions[id]());
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const command = LANDING_COMMANDS.find(({ id }) => id === url.searchParams.get(LANDING_COMMAND_PARAM));
+    if (!command) return;
+    const frame = requestAnimationFrame(() => {
+      url.searchParams.delete(LANDING_COMMAND_PARAM);
+      window.history.replaceState(null, "", url);
+      runLandingCommand(command.id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const paletteEntries: CommandEntry[] = keyboardDialog === "palette" ? [
+    ...LANDING_COMMANDS.map((command) => ({
+      ...command,
+      disabled: busy && (command.id === "demo" || command.id === "sample"),
+      action: landingActions[command.id],
+    })),
+    { id: "accuracy", label: "View Accuracy page", keywords: "evaluation", action: () => router.push("/accuracy") },
+    { id: "shortcuts", label: "Keyboard shortcuts (?)", shortcut: "?", action: () => setKeyboardDialog("shortcuts") },
+    ...(report?.claims ?? []).map((claim) => ({
+      id: `claim-${claim.id}`, label: claim.text, keywords: `${claim.status} ${claim.type} ${claim.rubric.decisionImpact}`,
+      detail: (
+        <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span className={`rounded-full border px-2 ${STATUS_STYLE[claim.status]}`}>{claim.status}</span>
+          <span>{IMPACT_LABELS[claim.rubric.decisionImpact]} impact</span>
+        </span>
+      ),
+      action: () => jumpToClaim(claim),
+    })),
+  ] : [];
 
   function toggleRow(id: string) {
     setExpanded((prev) => {
@@ -797,6 +912,14 @@ export default function Home() {
   }
 
   const hasRetrySession = !!pendingSessionId;
+  const canRetry = hasRetrySession ? canAct : activeJobId ? online : checkoutFailed && !isSample && canAct;
+
+  function retry() {
+    if (!canRetry) return;
+    if (hasRetrySession) void retryPaidAudit();
+    else if (activeJobId) void resumeBackgroundAudit(activeJobId);
+    else void startCheckout();
+  }
 
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10 xl:max-w-6xl">
@@ -805,12 +928,12 @@ export default function Home() {
         <span className="text-sm font-semibold tracking-tight text-foreground">
           Evidence Ledger
         </span>
-        <button
-          onClick={() => setRubricOpen(true)}
-          className="shrink-0 rounded border border-primary/50 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
-        >
-          Rubric v1.0
-        </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => setRubricOpen(true)} className={HEADER_BUTTON}>Rubric v1.0</button>
+          <button type="button" onClick={() => setKeyboardDialog("palette")} className={HEADER_BUTTON}>Search (⌘K)</button>
+          <button type="button" onClick={() => setKeyboardDialog("shortcuts")} className={HEADER_BUTTON}
+            aria-label="Keyboard shortcuts (?)">?</button>
+        </div>
       </header>
 
       {/* ---------- Hero ---------- */}
@@ -834,7 +957,7 @@ export default function Home() {
             Watch the free demo
           </button>
           <button
-            onClick={() => window.document.getElementById("audit-document")?.focus()}
+            onClick={jumpToEditor}
             className="rounded border border-accent/60 px-5 py-2.5 text-sm font-semibold text-accent hover:bg-accent/10"
           >
             Audit your document — {PRICE_DISPLAY}
@@ -848,6 +971,7 @@ export default function Home() {
 
       {/* ---------- How it works ---------- */}
       <section className="mb-12 grid gap-4 sm:grid-cols-3">
+        <h2 className="sr-only">How it works</h2>
         <StepCard
           n="1"
           title="Paste"
@@ -904,6 +1028,19 @@ export default function Home() {
             One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
           </span>
         </div>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p className="text-xs font-semibold text-muted">Try a synthetic example</p>
+          {([
+            ["Synthetic · Meridian Analytics memo (full)", () => loadExample(SAMPLE_DOCUMENT)],
+            ["Synthetic · Short excerpt (3 claims)", () => loadExample(SAMPLE_EXCERPT)],
+            ["Synthetic · Watch free demo replay", runDemo],
+          ] as const).map(([label, action]) => (
+            <button key={label} type="button" onClick={action} disabled={busy}
+              className="min-h-9 rounded-full border border-primary/40 bg-background px-3 text-left text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-40">
+              {label}
+            </button>
+          ))}
+        </div>
         <textarea
           id="audit-document"
           aria-describedby={isEmpty ? "audit-empty" : undefined}
@@ -942,16 +1079,13 @@ export default function Home() {
             </button>
           )}
           <button
-            onClick={() => {
-              editDocument(SAMPLE_DOCUMENT);
-              setNotice(null);
-            }}
+            onClick={() => loadExample(SAMPLE_DOCUMENT)}
             disabled={busy}
             className="rounded border border-border-subtle px-4 py-2 text-sm text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
           >
             Load Sample Document
           </button>
-          {isSample && (
+          {(isSample || document === SAMPLE_EXCERPT) && (
             <span className="rounded-full border border-accent/50 px-2.5 py-0.5 text-xs text-accent">
               {SAMPLE_LABEL}
             </span>
@@ -1002,9 +1136,18 @@ export default function Home() {
           </div>
         )}
         {isEmpty && (
-          <p id="audit-empty" className="mt-2 text-sm text-muted">
-            Paste a document to start an audit, or load the synthetic sample to try the free demo.
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 rounded border border-border-subtle bg-background p-3">
+            <div className="flex flex-1 items-center gap-3">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-6 w-6 shrink-0 text-primary">
+                <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <p id="audit-empty" className="text-sm text-muted">
+                Paste a document to start an audit, or load the synthetic sample to try the free demo.
+              </p>
+            </div>
+            <button type="button" onClick={jumpToEditor}
+              className="min-h-[44px] rounded px-2 text-sm font-semibold text-primary underline underline-offset-4">Go to editor</button>
+          </div>
         )}
         <p role="status" className={online ? "sr-only" : "mt-2 text-sm text-accent"}>
           {!online && "You’re offline. Reconnect to run a paid audit. The free demo still works."}
@@ -1053,6 +1196,7 @@ export default function Home() {
             {resumedJob ? "Resumed background audit..." : activeJobId ? "Running background audit" : isDemoResult ? "Replaying precomputed audit" : "Running audit"}
           </h2>
           {retryingAudit && <p role="status" className="mt-2 text-sm text-accent">The first attempt failed. Retrying audit once before requesting a refund if needed.</p>}
+          <AuditProgress passStates={passStates} />
           <ol className="mt-3 space-y-1.5">
             {PASS_LABELS.map((label, i) => (
               <li key={label} className="flex items-center gap-2 text-sm">
@@ -1082,6 +1226,17 @@ export default function Home() {
         <section role="alert" className="mt-6 rounded-lg border border-accent/50 bg-surface p-4 text-sm">
           <h2 className="font-semibold text-accent">Something needs your attention</h2>
           <p className="mt-1 leading-relaxed">{error}</p>
+          {!isEmpty && <p className="mt-2 text-muted">Your text is still in the editor.</p>}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" disabled={!canRetry} onClick={retry}
+              className="min-h-[44px] rounded border border-primary/60 px-3 font-semibold text-primary hover:bg-primary/10 disabled:opacity-45">Retry</button>
+            <button type="button" onClick={() => {
+              setError(null);
+              setCheckoutFailed(false);
+              if (!activeJobId) setPhase("idle");
+              jumpToEditor();
+            }} className="min-h-[44px] rounded border border-border-subtle px-3 font-semibold text-muted hover:text-foreground">Dismiss</button>
+          </div>
         </section>
       )}
 
@@ -1127,41 +1282,85 @@ export default function Home() {
             {exportError && <p role="alert" className="mt-2 text-sm text-accent">{exportError}</p>}
           </section>
 
+          <section aria-label="Claim summary" className="sticky top-0 z-20 mt-6 rounded-lg border border-border-subtle bg-surface px-3 py-2 shadow-md shadow-black/40">
+            <div className="flex flex-wrap items-center justify-between gap-x-4">
+              <p className="text-sm font-semibold">{report.claims.length} total claims</p>
+              <button type="button" onClick={() => setKeyboardDialog("palette")}
+                className="min-h-[44px] rounded px-2 text-sm font-semibold text-primary hover:bg-primary/10">⌘K Jump to claim</button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {STATUS_ORDER.map((status) => (
+                <button key={status} type="button" aria-pressed={filters.status === status}
+                  onClick={() => setFilters((current) => ({ ...current, status: current.status === status ? "" : status }))}
+                  className={`min-h-8 rounded-full border px-2 text-xs font-medium aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-current ${STATUS_STYLE[status]}`}>
+                  {status === "Opinion (not scoreable)" ? "Opinion" : status} · {statusCounts.get(status) ?? 0}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section aria-label="Filter and sort claims" className="mt-4 rounded-lg border border-border-subtle bg-surface p-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <LedgerSelect label="Status" value={filters.status}
+                onChange={(status) => setFilters((current) => ({ ...current, status: status as ClaimFilters["status"] }))}
+                options={[["", "All"], ...STATUS_ORDER.map((status) => [status, status] as const)]} />
+              <LedgerSelect label="Claim Type" value={filters.type}
+                onChange={(type) => setFilters((current) => ({ ...current, type: type as ClaimFilters["type"] }))}
+                options={[["", "All"], ...claimTypes.map((type) => [type, type] as const)]} />
+              <LedgerSelect label="Decision Impact" value={filters.impact}
+                onChange={(impact) => setFilters((current) => ({ ...current, impact: impact as ClaimFilters["impact"] }))}
+                options={[["", "All"], ...Object.entries(IMPACT_LABELS)]} />
+              <LedgerSelect label="Sort by" value={sortMode} onChange={(mode) => setSortMode(mode as SortMode)}
+                options={Object.entries(SORT_LABELS)} />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p role="status" className="text-sm text-muted">Showing {visibleClaims.length} of {report.claims.length} claims</p>
+              {hasFilters && <button type="button" onClick={() => setFilters(DEFAULT_FILTERS)}
+                className="min-h-8 rounded px-2 text-sm font-semibold text-primary underline underline-offset-4">Reset filters</button>}
+            </div>
+          </section>
           <section
             aria-label="Audit claims"
             tabIndex={0}
-            className="mt-6 overflow-x-auto rounded-lg border border-border-subtle bg-surface"
+            className="mt-4 rounded-lg border border-border-subtle bg-surface"
           >
-            <table className="w-full min-w-[600px] text-left text-sm">
+            <table className="w-full table-fixed text-left text-sm">
               <thead>
                 <tr className="border-b border-border-subtle text-xs uppercase tracking-wide text-muted">
-                  <th className="px-4 py-3 font-medium">Claim</th>
-                  <th className="px-4 py-3 font-medium">Type</th>
+                  <th scope="col" className="px-3 py-3 font-medium sm:px-4">Claim</th>
+                  <th scope="col" className="hidden w-1/6 px-4 py-3 font-medium sm:table-cell">Type</th>
                   <th
-                    aria-sort={sortMode === "rank" ? "none" : sortMode === "impact-desc" ? "descending" : "ascending"}
-                    className="px-4 py-3 font-medium"
+                    scope="col"
+                    aria-sort={sortMode === "impact-desc" ? "descending" : sortMode === "impact-asc" ? "ascending" : "none"}
+                    className="hidden w-28 px-4 py-3 font-medium sm:table-cell"
                   >
-                    <button onClick={cycleSort} className="uppercase tracking-wide hover:text-primary">
-                      Impact {sortMode === "rank" ? "⇅" : sortMode === "impact-desc" ? "↓" : "↑"}
+                    <button type="button" onClick={cycleSort} className="uppercase tracking-wide hover:text-primary">
+                      Impact {sortMode === "impact-desc" ? "↓" : sortMode === "impact-asc" ? "↑" : "⇅"}
                     </button>
                   </th>
-                  <th className="px-4 py-3 font-medium">Status</th>
+                  <th scope="col" className="w-[36%] px-2 py-3 font-medium sm:w-40 sm:px-4">Status</th>
                 </tr>
               </thead>
               <tbody>
-                {sortedClaims.map((claim) => (
+                {visibleClaims.map((claim) => (
                   <ClaimRow
                     key={claim.id}
                     claim={claim}
                     expanded={expanded.has(claim.id)}
                     onToggle={() => toggleRow(claim.id)}
-                    source={reportSource}
+                    citationIndex={citationIndex}
                     onViewCitation={setCitationLocations}
                   />
                 ))}
               </tbody>
             </table>
+            {visibleClaims.length === 0 && (
+              <div className="p-5 text-center text-sm">
+                <p className="font-semibold">{hasFilters ? "No claims match these filters." : "There are no claims in this report."}</p>
+                {hasFilters && <p className="mt-1 text-muted">Change a filter or reset filters to see more claims.</p>}
+              </div>
+            )}
           </section>
+          <VerifiedSourceList sources={citationIndex.sources} onView={setCitationLocations} />
           <AssumptionMap claims={report.claims} document={reportSource?.text ?? ""} />
           <SpreadsheetLink document={reportSource?.text ?? ""} />
           <OutsideEvidence claims={report.claims} offline={!online} />
@@ -1195,6 +1394,10 @@ export default function Home() {
 
       {rubricOpen && <RubricModal onClose={() => setRubricOpen(false)} />}
       {citationLocations && <SourceViewer locations={citationLocations} onClose={() => setCitationLocations(null)} />}
+      {keyboardDialog === "palette" && <CommandPalette entries={paletteEntries}
+        onClose={() => setKeyboardDialog((current) => current === "palette" ? null : current)} />}
+      {keyboardDialog === "shortcuts" && <KeyboardShortcuts
+        onClose={() => setKeyboardDialog((current) => current === "shortcuts" ? null : current)} />}
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
@@ -1271,17 +1474,70 @@ function DraftChanges({ diff }: { diff: ReportDiff }) {
   );
 }
 
+function AuditProgress({ passStates }: { passStates: PassState[] }) {
+  const completed = passStates.filter((state) => state === "done").length;
+  const searchComplete = passStates.slice(2, 5).filter((state) => state === "done").length;
+  const active = passStates.indexOf("running");
+  const lastComplete = passStates.lastIndexOf("done");
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-sm font-semibold">{completed} of {PASS_LABELS.length} passes complete</p>
+      <div role="progressbar" aria-label="Audit progress" aria-valuemin={0} aria-valuemax={PASS_LABELS.length} aria-valuenow={completed}
+        className="h-2 overflow-hidden rounded-full bg-border-subtle">
+        <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${completed / PASS_LABELS.length * 100}%` }} />
+      </div>
+      <div className="rounded border border-border-subtle bg-background p-2">
+        <p className="text-sm font-semibold">Support search: {searchComplete} / 3 passes</p>
+        <ol aria-label="Support search passes" className="mt-1 flex flex-wrap gap-2">
+          {SUPPORT_SEARCH_LABELS.map((label, index) => {
+            const state = passStates[index + 2];
+            return (
+              <li key={label} aria-current={state === "running" ? "step" : undefined}
+                className={`rounded border px-2 py-1 text-xs ${state === "done" ? "border-ok/50 text-ok" : state === "running" ? "border-primary text-primary" : "border-border-subtle text-muted"}`}>
+                <span aria-hidden="true">{state === "done" ? "✓ " : state === "running" ? "● " : ""}</span>
+                Pass {index + 3}: {label}
+                <span className="sr-only"> ({state === "done" ? "complete" : state === "running" ? "in progress" : "pending"})</span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {lastComplete >= 0 ? `${PASS_LABELS[lastComplete]} complete. ` : ""}
+        {active >= 0 ? `Pass ${active + 1} in progress: ${PASS_LABELS[active]}.` : ""}
+      </p>
+    </div>
+  );
+}
+
+function LedgerSelect({ label, value, options, onChange }: {
+  label: string;
+  value: string;
+  options: readonly (readonly [string, string])[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block min-w-0 text-xs font-medium text-muted">
+      {label}
+      <select value={value} onChange={(event) => onChange(event.target.value)}
+        className="mt-1 min-h-[44px] w-full rounded border border-border-subtle bg-background px-2 text-sm text-foreground">
+        {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function ClaimRow({
   claim,
   expanded,
   onToggle,
-  source,
+  citationIndex,
   onViewCitation,
 }: {
   claim: LedgerClaim;
   expanded: boolean;
   onToggle: () => void;
-  source: AuditSource | null;
+  citationIndex: ReturnType<typeof buildCitationIndex>;
   onViewCitation: (locations: CitationLocation[]) => void;
 }) {
   const detailsId = useId();
@@ -1291,25 +1547,29 @@ function ClaimRow({
         onClick={onToggle}
         className="cursor-pointer border-b border-border-subtle last:border-b-0 hover:bg-surface-raised"
       >
-        <td className="px-4 py-3">
+        <td className="px-3 py-3 align-top sm:px-4">
           <button
+            id={claimToggleId(claim.id)}
+            type="button"
             aria-expanded={expanded}
             aria-controls={expanded ? detailsId : undefined}
             onClick={(event) => {
               event.stopPropagation();
               onToggle();
             }}
-            className="text-left"
+            className="break-words text-left"
           >
             <span aria-hidden="true" className="mr-2 text-xs text-muted">{expanded ? "▾" : "▸"}</span>
             {claim.text}
           </button>
+          <p className="mt-1 break-words text-xs text-muted sm:hidden">{claim.type} · {IMPACT_LABELS[claim.rubric.decisionImpact]} impact</p>
+          <CitationMarkers citations={citationIndex.byClaim.get(claim.id) ?? []} onView={onViewCitation} />
         </td>
-        <td className="whitespace-nowrap px-4 py-3 text-muted">{claim.type}</td>
-        <td className="px-4 py-3 capitalize">{claim.rubric.decisionImpact}</td>
-        <td className="px-4 py-3">
+        <td className="hidden break-words px-4 py-3 align-top text-muted sm:table-cell">{claim.type}</td>
+        <td className="hidden px-4 py-3 align-top capitalize sm:table-cell">{claim.rubric.decisionImpact}</td>
+        <td className="px-2 py-3 align-top sm:px-4">
           <span
-            className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${STATUS_STYLE[claim.status]}`}
+            className={`inline-block max-w-full break-words rounded-lg border px-2 py-0.5 text-xs ${STATUS_STYLE[claim.status]}`}
           >
             {claim.status}
           </span>
@@ -1318,7 +1578,7 @@ function ClaimRow({
       {expanded && (
         <tr id={detailsId} className="border-b border-border-subtle bg-background/60 last:border-b-0">
           <td colSpan={4} className="px-4 py-4 sm:px-6">
-            <div className="grid gap-4 text-sm md:grid-cols-2">
+            <div className="grid gap-4 break-words text-sm md:grid-cols-2">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
                   Rubric scores
@@ -1355,7 +1615,7 @@ function ClaimRow({
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
                     Source sentence
                   </h3>
-                  <CitationQuote text={claim.sourceSentence} source={source} onView={onViewCitation}
+                  <CitationQuote citation={citationIndex.byText.get(claim.sourceSentence)} onView={onViewCitation}
                     className="mt-2 border-l-2 border-primary/60 pl-3 text-sm italic text-foreground/90" />
                 </div>
                 <div>
@@ -1368,7 +1628,7 @@ function ClaimRow({
                     <ul className="mt-2 space-y-2">
                       {claim.supportPassages.map((p, i) => (
                         <li key={i}>
-                          <CitationQuote text={p} source={source} onView={onViewCitation}
+                          <CitationQuote citation={citationIndex.byText.get(p)} onView={onViewCitation}
                             className="border-l-2 border-ok/60 pl-3 text-sm italic text-foreground/90" />
                         </li>
                       ))}
@@ -1386,9 +1646,9 @@ function ClaimRow({
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-accent">
                       Contradiction
                     </h3>
-                    <CitationQuote text={claim.contradiction.passageA} source={source} onView={onViewCitation}
+                    <CitationQuote citation={citationIndex.byText.get(claim.contradiction.passageA)} onView={onViewCitation}
                       className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic" />
-                    <CitationQuote text={claim.contradiction.passageB} source={source} onView={onViewCitation}
+                    <CitationQuote citation={citationIndex.byText.get(claim.contradiction.passageB)} onView={onViewCitation}
                       className="mt-2 border-l-2 border-accent/70 pl-3 text-sm italic" />
                     <p className="mt-2 text-xs text-muted">{claim.contradiction.explanation}</p>
                   </div>
@@ -1407,43 +1667,6 @@ function ClaimRow({
         </tr>
       )}
     </>
-  );
-}
-
-function locateCitation(text: string, source: AuditSource): CitationLocation[] {
-  const match = findCitationInSegments(text, source.segments);
-  if (match) return [match];
-  const wholeDocument: SourceSegment = {
-    id: "document", kind: "paragraph", label: "Document", text: source.text,
-    startOffset: 0, endOffset: source.text.length,
-  };
-  const spanning = findCitationInSegments(text, [wholeDocument]);
-  if (!spanning) return [];
-  return source.segments.flatMap((segment) => {
-    const start = Math.max(spanning.matchStart, segment.startOffset);
-    const end = Math.min(spanning.matchEnd, segment.endOffset);
-    return start < end ? [{ segment, matchStart: start - segment.startOffset, matchEnd: end - segment.startOffset }] : [];
-  });
-}
-
-function CitationQuote({ text, source, onView, className }: {
-  text: string;
-  source: AuditSource | null;
-  onView: (locations: CitationLocation[]) => void;
-  className: string;
-}) {
-  const locations = source ? locateCitation(text, source) : [{
-    segment: { id: "excerpt", kind: "paragraph" as const, label: "Verified excerpt", text, startOffset: 0, endOffset: text.length },
-    matchStart: 0, matchEnd: text.length,
-  }];
-  if (!locations.length) return null;
-  return (
-    <blockquote className={className}>
-      <button type="button" aria-label={`View citation in source: ${text}`}
-        onClick={() => onView(locations)} className="text-left underline decoration-dotted underline-offset-4">
-        “{text}”
-      </button>
-    </blockquote>
   );
 }
 
@@ -1489,8 +1712,8 @@ function SourceViewer({ locations, onClose }: { locations: CitationLocation[]; o
 
 function RubricField({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex gap-2">
-      <dt className="w-40 shrink-0 text-muted">{label}</dt>
+    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+      <dt className="text-muted">{label}</dt>
       <dd>{value}</dd>
     </div>
   );

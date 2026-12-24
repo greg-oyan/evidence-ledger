@@ -52,3 +52,12 @@ Financials and Ask
 We are raising $4 million on the strength of efficient growth: we acquire a customer for under $1,200 each, and payback on the Growth plan lands inside two quarters. The round funds eight additional hires, five of them in sales, plus connector coverage for the three warehouse platforms most requested by prospects. At our current trajectory we project crossing $2 million in annual recurring revenue within 18 months of closing. We are targeting a close by September 30.
 
 (This is a synthetic sample document for product demonstration. Meridian Analytics is a fictional company and every figure above is invented.)`;
+
+const sampleParagraphs = SAMPLE_DOCUMENT.split("\n\n");
+export const SAMPLE_EXCERPT = ["Summary", "Traction", "Financials and Ask"]
+  .flatMap((heading) => {
+    const start = sampleParagraphs.indexOf(heading);
+    return sampleParagraphs.slice(start, start + 2);
+  })
+  .concat(sampleParagraphs.slice(-1))
+  .join("\n\n");
