@@ -460,22 +460,15 @@ export default function Home() {
     setIsDemoResult(true);
     setPhase("running");
     scrollToAuditSection();
-    let pass = 0;
-    const advance = () => {
-      setPassStates((prev) => {
-        const next = [...prev];
-        if (pass > 0) next[pass - 1] = "done";
-        if (pass < 7) next[pass] = "running";
-        return next;
-      });
-      if (pass < 7) {
-        demoTimerRef.current = setTimeout(advance, DEMO_PASS_DURATIONS_MS[pass]);
-        pass += 1;
+    const advance = (pass: number) => {
+      setPassStates(PASS_LABELS.map((_, index) => index < pass ? "done" : index === pass ? "running" : "pending"));
+      if (pass < DEMO_PASS_DURATIONS_MS.length) {
+        demoTimerRef.current = setTimeout(() => advance(pass + 1), DEMO_PASS_DURATIONS_MS[pass]);
       } else {
         completeReport(DEMO_REPORT, { text: SAMPLE_DOCUMENT, segments: buildPlainTextSegments(SAMPLE_DOCUMENT) });
       }
     };
-    advance();
+    advance(0);
   }
 
   function scrollToAuditSection() {
@@ -1190,6 +1183,7 @@ export default function Home() {
       </section>
 
       {/* ---------- Progress ---------- */}
+      <AuditPassAnnouncement passStates={phase === "running" ? passStates : []} />
       {phase === "running" && (
         <section className="mt-6 rounded-lg border border-border-subtle bg-surface p-4">
           <h2 className="text-sm font-semibold">
@@ -1477,8 +1471,6 @@ function DraftChanges({ diff }: { diff: ReportDiff }) {
 function AuditProgress({ passStates }: { passStates: PassState[] }) {
   const completed = passStates.filter((state) => state === "done").length;
   const searchComplete = passStates.slice(2, 5).filter((state) => state === "done").length;
-  const active = passStates.indexOf("running");
-  const lastComplete = passStates.lastIndexOf("done");
   return (
     <div className="mt-3 space-y-2">
       <p className="text-sm font-semibold">{completed} of {PASS_LABELS.length} passes complete</p>
@@ -1502,11 +1494,18 @@ function AuditProgress({ passStates }: { passStates: PassState[] }) {
           })}
         </ol>
       </div>
-      <p aria-live="polite" aria-atomic="true" className="sr-only">
-        {lastComplete >= 0 ? `${PASS_LABELS[lastComplete]} complete. ` : ""}
-        {active >= 0 ? `Pass ${active + 1} in progress: ${PASS_LABELS[active]}.` : ""}
-      </p>
     </div>
+  );
+}
+
+function AuditPassAnnouncement({ passStates }: { passStates: PassState[] }) {
+  const active = passStates.indexOf("running");
+  const lastComplete = passStates.lastIndexOf("done");
+  return (
+    <p aria-live="polite" aria-atomic="true" className="sr-only">
+      {lastComplete >= 0 ? `${PASS_LABELS[lastComplete]} complete. ` : ""}
+      {active >= 0 ? `Pass ${active + 1} in progress: ${PASS_LABELS[active]}.` : ""}
+    </p>
   );
 }
 

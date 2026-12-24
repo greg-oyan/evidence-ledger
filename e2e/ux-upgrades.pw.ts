@@ -33,7 +33,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const progress = page.getByRole("progressbar", { name: "Audit progress" });
       await expect(progress).toHaveAttribute("aria-valuemax", "7");
       await expect(progress).toHaveAttribute("aria-valuemin", "0");
-      await expect(progress).toHaveAttribute("aria-valuenow", /^[0-6]$/);
+      await expect(progress).toHaveAttribute("aria-valuenow", "0");
+      await expect(page.locator('[aria-live="polite"]').filter({ hasText: /^Pass 1 in progress: Extract claims\.$/ })).toBeAttached();
       await expect(page.locator('[aria-live="polite"]').filter({ hasText: /in progress: Support search A/ })).toBeAttached();
       await expect(page.getByText("Support search: 3 / 3 passes", { exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Decision risk summary" })).toBeVisible({ timeout: 15_000 });
