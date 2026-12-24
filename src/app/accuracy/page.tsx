@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AccuracyCommands } from "../CommandPalette";
 import { readResults, type EvalBatch } from "../../../eval/results";
 
 export const metadata: Metadata = {
@@ -85,8 +86,9 @@ export default function AccuracyPage() {
   const comparison = results?.modelComparison?.filter(({ runs }) => runs.length) ?? [];
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 space-y-10 px-5 py-8 sm:px-6 sm:py-10 xl:max-w-6xl">
+      <AccuracyCommands />
       <header>
-        <Link href="/" className="inline-block rounded text-sm font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4">
+        <Link href="/" className="inline-flex min-h-[44px] items-center rounded text-sm font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4">
           Back to Evidence Ledger
         </Link>
         <h1 className="mt-6 text-3xl font-semibold leading-tight sm:text-4xl">Accuracy</h1>

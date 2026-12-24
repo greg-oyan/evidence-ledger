@@ -32,3 +32,34 @@ body {
   color: var(--foreground);
   font-family: var(--font-inter), system-ui, sans-serif;
 }
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (pointer: coarse), (max-width: 639px) {
+  button:not(p button), select, summary, label:has(> input[type="file"]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  label:has(> input[type="file"]) {
+    align-items: center;
+  }
+}
+
+@media (min-width: 640px) {
+  [aria-label="Claim summary"] ~ * :is(a, button, input, select, summary, [tabindex]) {
+    scroll-margin-top: 9rem;
+  }
+}
