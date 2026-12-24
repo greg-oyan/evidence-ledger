@@ -28,14 +28,15 @@ export function useCommandShortcuts() {
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      const blocked = document.querySelector("dialog[open]:not([data-command-dialog])");
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setDialog("palette");
+        if (!blocked) setDialog("palette");
       } else if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
         const target = event.target;
         if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
         event.preventDefault();
-        setDialog("shortcuts");
+        if (!blocked) setDialog("shortcuts");
       }
     }
     window.addEventListener("keydown", handleShortcut);
@@ -98,7 +99,7 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
   }
 
   return (
-    <dialog ref={dialog} className={DIALOG_STYLE} aria-labelledby={headingId} onClose={onClose}>
+    <dialog ref={dialog} data-command-dialog className={DIALOG_STYLE} aria-labelledby={headingId} onClose={onClose}>
       <div className="flex items-center justify-between gap-2">
         <h2 id={headingId} className="text-lg font-semibold">Command palette</h2>
         <button type="button" onClick={() => dialog.current?.close()} className={CLOSE_STYLE}>Close</button>
@@ -149,7 +150,7 @@ export function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <dialog ref={dialog} className={DIALOG_STYLE} aria-labelledby={headingId} onClose={onClose}>
+    <dialog ref={dialog} data-command-dialog className={DIALOG_STYLE} aria-labelledby={headingId} onClose={onClose}>
       <div className="flex items-center justify-between gap-2">
         <h2 id={headingId} className="text-lg font-semibold">Keyboard shortcuts</h2>
         <button type="button" onClick={() => dialog.current?.close()} className={CLOSE_STYLE}>Close</button>

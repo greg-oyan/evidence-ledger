@@ -15,7 +15,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.getByText(/Paste a document to start an audit/)).toBeVisible();
       await page.getByRole("button", { name: "Go to editor", exact: true }).click();
       await expect(editor).toBeFocused();
-      await page.getByRole("button", { name: "Synthetic · Short excerpt (3 claims)", exact: true }).click();
+      await page.getByRole("button", { name: "Synthetic · Short excerpt (3 sections)", exact: true }).click();
       const paragraphs = SAMPLE_DOCUMENT.split("\n\n");
       await expect(editor).toHaveValue(
         [
@@ -262,6 +262,68 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.getByText(missing, { exact: false })).toHaveCount(0);
       await page.getByText("All verified sources (0)", { exact: true }).click();
       await expect(page.getByText("There are no verified passages to show.", { exact: true })).toBeVisible();
+    });
+
+    test("never stacks a keyboard dialog over the rubric", async ({ page }) => {
+      await page.goto("/");
+      await page.locator("header").getByRole("button", { name: "Rubric v1.0", exact: true }).click();
+      const rubric = page.getByRole("dialog", { name: "Rubric v1.0" });
+      await expect(rubric).toBeVisible();
+      await page.keyboard.press("Control+k");
+      await page.keyboard.press("?");
+      await expect(page.locator("dialog[open]")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(rubric).toBeHidden();
+      await page.keyboard.press("?");
+      await page.keyboard.press("Control+k");
+      await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+      await expect(page.locator("dialog[open]")).toHaveCount(1);
+    });
+
+    test("keeps the claim summary and header from crowding the screen or covering focus", async ({ page }) => {
+      await page.goto("/");
+      const brand = await page.locator("header span").first().boundingBox();
+      expect(brand!.height).toBeLessThan(30);
+      const tops = await page.locator("header button").evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().top));
+      expect(new Set(tops).size).toBe(1);
+      await page.getByRole("button", { name: "Watch the free demo", exact: true }).click();
+      const summary = page.getByRole("region", { name: "Claim summary" });
+      await expect(summary).toHaveCSS("position", isMobile ? "static" : "sticky", { timeout: 15_000 });
+      if (isMobile) return;
+      const toggles = page.getByRole("region", { name: "Audit claims" }).locator('button[id^="claim-toggle-"]');
+      await toggles.last().focus();
+      for (let step = 0; step < 50; step++) {
+        await page.keyboard.press("Shift+Tab");
+        const covered = await summary.evaluate((bar) => {
+          const focused = document.activeElement!;
+          if (bar.contains(focused) || !(bar.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+          return focused.getBoundingClientRect().top < bar.getBoundingClientRect().bottom;
+        });
+        expect(covered).toBe(false);
+      }
+    });
+
+    test("gives controls 44px touch targets on narrow screens", async ({ page }) => {
+      test.skip(!isMobile, "narrow screens only");
+      await page.goto("/");
+      await page.getByRole("button", { name: "Watch the free demo", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Decision risk summary" })).toBeVisible({ timeout: 15_000 });
+      const small = await page.locator("button:visible:not(p button), select:visible, summary:visible").evaluateAll((elements) =>
+        elements.filter((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return width < 44 || height < 44;
+        }).map((element) => element.textContent));
+      expect(small).toEqual([]);
+    });
+
+    test("omits Retry when there is nothing to retry", async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("el-background-job", "expired-job"));
+      await page.route("**/api/jobs/**", (route) => route.fulfill({ status: 404, json: {} }));
+      await page.goto("/");
+      const error = page.getByRole("main").getByRole("alert");
+      await expect(error).toContainText("was not found or has expired");
+      await expect(error.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+      await expect(error.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
     });
   });
 }

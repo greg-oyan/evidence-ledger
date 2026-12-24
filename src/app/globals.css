@@ -46,3 +46,20 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+@media (pointer: coarse), (max-width: 639px) {
+  button:not(p button), select, summary, label:has(> input[type="file"]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  label:has(> input[type="file"]) {
+    align-items: center;
+  }
+}
+
+@media (min-width: 640px) {
+  [aria-label="Claim summary"] ~ * :is(a, button, input, select, summary, [tabindex]) {
+    scroll-margin-top: 9rem;
+  }
+}

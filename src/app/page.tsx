@@ -917,13 +917,14 @@ export default function Home() {
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10 xl:max-w-6xl">
       {/* ---------- Header ---------- */}
-      <header className="mb-10 flex items-start justify-between gap-4">
-        <span className="text-sm font-semibold tracking-tight text-foreground">
+      <header className="flex-wrap gap-y-2 mb-10 flex items-start justify-between gap-4">
+        <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
           Evidence Ledger
         </span>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
           <button type="button" onClick={() => setRubricOpen(true)} className={HEADER_BUTTON}>Rubric v1.0</button>
-          <button type="button" onClick={() => setKeyboardDialog("palette")} className={HEADER_BUTTON}>Search (⌘K)</button>
+          <button type="button" onClick={() => setKeyboardDialog("palette")} className={HEADER_BUTTON}
+            aria-label="Search (⌘K)">Search<span className="hidden sm:inline">&nbsp;(⌘K)</span></button>
           <button type="button" onClick={() => setKeyboardDialog("shortcuts")} className={HEADER_BUTTON}
             aria-label="Keyboard shortcuts (?)">?</button>
         </div>
@@ -1025,7 +1026,7 @@ export default function Home() {
           <p className="text-xs font-semibold text-muted">Try a synthetic example</p>
           {([
             ["Synthetic · Meridian Analytics memo (full)", () => loadExample(SAMPLE_DOCUMENT)],
-            ["Synthetic · Short excerpt (3 claims)", () => loadExample(SAMPLE_EXCERPT)],
+            ["Synthetic · Short excerpt (3 sections)", () => loadExample(SAMPLE_EXCERPT)],
             ["Synthetic · Watch free demo replay", runDemo],
           ] as const).map(([label, action]) => (
             <button key={label} type="button" onClick={action} disabled={busy}
@@ -1222,8 +1223,10 @@ export default function Home() {
           <p className="mt-1 leading-relaxed">{error}</p>
           {!isEmpty && <p className="mt-2 text-muted">Your text is still in the editor.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" disabled={!canRetry} onClick={retry}
-              className="min-h-[44px] rounded border border-primary/60 px-3 font-semibold text-primary hover:bg-primary/10 disabled:opacity-45">Retry</button>
+            {(checkoutFailed || hasRetrySession || activeJobId) && (
+              <button type="button" disabled={!canRetry} onClick={retry}
+                className="min-h-[44px] rounded border border-primary/60 px-3 font-semibold text-primary hover:bg-primary/10 disabled:opacity-45">Retry</button>
+            )}
             <button type="button" onClick={() => {
               setError(null);
               setCheckoutFailed(false);
@@ -1276,7 +1279,7 @@ export default function Home() {
             {exportError && <p role="alert" className="mt-2 text-sm text-accent">{exportError}</p>}
           </section>
 
-          <section aria-label="Claim summary" className="sticky top-0 z-20 mt-6 rounded-lg border border-border-subtle bg-surface px-3 py-2 shadow-md shadow-black/40">
+          <section aria-label="Claim summary" className="z-20 mt-6 rounded-lg border border-border-subtle bg-surface px-3 py-2 shadow-md shadow-black/40 sm:sticky sm:top-2">
             <div className="flex flex-wrap items-center justify-between gap-x-4">
               <p className="text-sm font-semibold">{report.claims.length} total claims</p>
               <button type="button" onClick={() => setKeyboardDialog("palette")}
@@ -1395,7 +1398,7 @@ export default function Home() {
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
-        <p><Link href="/accuracy" className="text-primary underline underline-offset-4">Accuracy</Link></p>
+        <p><Link href="/accuracy" className="inline-flex min-h-[44px] items-center text-primary underline underline-offset-4">Accuracy</Link></p>
         <p>
           Documents are processed in memory and never stored on our servers. Checkout recovery
           uses this browser tab&apos;s session storage.
