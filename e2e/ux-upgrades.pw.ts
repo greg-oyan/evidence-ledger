@@ -137,6 +137,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(query).not.toHaveAttribute("aria-activedescendant");
       await query.fill("cstmr acqstn stedy");
       await expect(options.getByRole("option", { name: /Customer acquisition cost has held steady/ })).toBeVisible();
+      await query.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+      await expect(palette).toBeVisible();
+      await query.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+      await expect(palette).toBeVisible();
       await query.press("Enter");
       await expect(palette).toBeHidden();
       await expect(rowToggle).toBeFocused();

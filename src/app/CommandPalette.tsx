@@ -119,6 +119,7 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
             setSelected(next);
             window.document.getElementById(`${listboxId}-${enabled[next].id}`)?.scrollIntoView({ block: "nearest" });
           } else if (event.key === "Enter" && current) {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
             select(current);
           }
