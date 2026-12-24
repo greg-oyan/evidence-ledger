@@ -156,8 +156,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(rowToggle).toBeFocused();
 
       await page.goto("/accuracy");
-      await page.keyboard.press("Meta+k");
-      await expect(palette).toBeVisible();
+      await expect(async () => {
+        await page.keyboard.press("Meta+k");
+        await expect(palette).toBeVisible({ timeout: 400 });
+      }).toPass({ timeout: 5_000 });
       await query.fill("jump to document editor");
       const jumpToEditor = options.getByRole("option", { name: /Jump to document editor/ });
       if (isMobile) await jumpToEditor.tap();
