@@ -171,6 +171,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     test("retries checkout errors without changing the pasted document and can dismiss the error", async ({ page }) => {
       let attempts = 0;
+      let audits = 0;
+      await page.addInitScript(() => {
+        sessionStorage.setItem("el-pending-document", "An earlier document with a pending payment.");
+        sessionStorage.setItem("el-pending-session", "previous-document-session");
+      });
+      await page.route("**/api/audit", (route) => {
+        audits++;
+        return route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"error","message":"Payment is for a different document."}\n' });
+      });
       await page.route("**/api/checkout", async (route) => {
         attempts++;
         await route.fulfill({ status: 503, json: { message: "Checkout is temporarily unavailable." } });
@@ -178,6 +187,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.goto("/");
       const editor = page.getByRole("textbox", { name: "Audit a document", exact: true });
       const input = SAMPLE_DOCUMENT + "\n";
+      await expect(editor).toHaveValue("An earlier document with a pending payment.");
       await editor.fill(input);
       await page.getByRole("button", { name: /^Audit —/ }).click();
       const error = page.getByRole("main").getByRole("alert");
@@ -185,6 +195,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(editor).toHaveValue(input);
       await error.getByRole("button", { name: "Retry", exact: true }).click();
       await expect.poll(() => attempts).toBe(2);
+      expect(audits).toBe(0);
       await error.getByRole("button", { name: "Dismiss", exact: true }).click();
       await expect(error).toBeHidden();
       await expect(editor).toBeFocused();

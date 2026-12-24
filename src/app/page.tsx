@@ -912,13 +912,13 @@ export default function Home() {
   }
 
   const hasRetrySession = !!pendingSessionId;
-  const canRetry = hasRetrySession ? canAct : activeJobId ? online : checkoutFailed && !isSample && canAct;
+  const canRetry = checkoutFailed ? !isSample && canAct : hasRetrySession ? canAct : !!activeJobId && online;
 
   function retry() {
     if (!canRetry) return;
-    if (hasRetrySession) void retryPaidAudit();
+    if (checkoutFailed) void startCheckout();
+    else if (hasRetrySession) void retryPaidAudit();
     else if (activeJobId) void resumeBackgroundAudit(activeJobId);
-    else void startCheckout();
   }
 
   return (
