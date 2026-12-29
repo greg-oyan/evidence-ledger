@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import JSZip from "jszip";
 import { getDocumentProxy } from "unpdf";
@@ -57,17 +56,24 @@ async function openOfficeFile(buffer: Uint8Array) {
       if (!entry && optional) return [];
       if (!entry) throw new Error("Missing Office document part.");
       const xml = await new Promise<string>((resolve, reject) => {
-        const chunks: Uint8Array[] = [];
-        const stream = entry.nodeStream();
+        const chunks: string[] = [];
+        const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+        const stream = (entry as JSZip.JSZipObject & {
+          internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
+        }).internalStream("uint8array");
         stream.on("data", (chunk: Uint8Array) => {
-          remaining -= chunk.length;
+          remaining -= chunk.byteLength;
           if (remaining < 0) {
             stream.pause();
             reject(new Error("Office document expands beyond the parsing limit."));
-          } else chunks.push(chunk);
+          } else chunks.push(decoder.decode(chunk, { stream: true }));
         });
-        stream.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        stream.on("end", () => {
+          chunks.push(decoder.decode());
+          resolve(chunks.join(""));
+        });
         stream.on("error", reject);
+        stream.resume();
       });
       if (/<!DOCTYPE\b/i.test(xml)) throw new Error("Unsupported XML document type.");
       return xmlParser.parse(xml) as XmlNode[];
@@ -187,6 +193,17 @@ function relationshipId(node: XmlNode): string | undefined {
   return Object.entries(attributes(node)).find(([key]) => key.endsWith(":id"))?.[1];
 }
 
+function officeTargetPath(root: "ppt" | "xl", target: string) {
+  if (target.startsWith("/")) return target.slice(1);
+  const parts: string[] = [root];
+  for (const part of target.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+    else parts.push(part);
+  }
+  return (parts.join("/") || ".") + (target.endsWith("/") ? "/" : "");
+}
+
 async function* slideParts(office: Awaited<ReturnType<typeof openOfficeFile>>) {
   const presentation = "ppt/presentation.xml";
   const relationships = "ppt/_rels/presentation.xml.rels";
@@ -198,7 +215,7 @@ async function* slideParts(office: Awaited<ReturnType<typeof openOfficeFile>>) {
   for (const node of elements(await office.read(relationships), "Relationship")) {
     const { Id, Target, Type, TargetMode } = attributes(node);
     if (Id && Target && (!Type || Type.endsWith("/slide")) && TargetMode !== "External") {
-      targets.set(Id, Target.startsWith("/") ? Target.slice(1) : posix.join("ppt", Target));
+      targets.set(Id, officeTargetPath("ppt", Target));
     }
   }
   let number = 0;
@@ -258,7 +275,7 @@ async function parseWorkbook(office: Awaited<ReturnType<typeof openOfficeFile>>)
     (node) => spreadsheetText(children(node)));
   const targets = new Map(Array.from(elements(relationships, "Relationship"), (node) => {
     const { Id, Target } = attributes(node);
-    return [Id, Target?.startsWith("/") ? Target.slice(1) : posix.join("xl", Target ?? "")];
+    return [Id, officeTargetPath("xl", Target ?? "")];
   }));
   const worksheetPaths = numberedParts(office.paths, /^xl\/worksheets\/sheet(\d+)\.xml$/);
   const { segments, add } = segmentCollector();

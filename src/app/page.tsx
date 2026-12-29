@@ -374,34 +374,39 @@ export default function Home() {
 
   async function uploadDocument(file: File) {
     const signal = dataSignal();
-    setUploading(true);
     setUploadError(null);
     setDeletionNotice("");
+    if (!/\.(pdf|docx|pptx|xlsx|txt)$/i.test(file.name)) {
+      setUploadError("Choose a PDF, DOCX, PPTX, XLSX, or TXT file.");
+      return;
+    }
+    if (!file.size) {
+      setUploadError("The file is empty.");
+      return;
+    }
+    setUploading(true);
+    let TextLimitError: typeof import("@/lib/documentParser").ExtractedTextLimitError | undefined;
     try {
-      const form = new FormData();
-      form.set("file", file);
-      const response = await fetch("/api/parse", { method: "POST", body: form, signal });
+      const { parseDocumentBuffer, ExtractedTextLimitError } = await import("@/lib/documentParser");
+      TextLimitError = ExtractedTextLimitError;
       if (signal.aborted) return;
-      if (response.status === 413) {
-        setUploadError("This file exceeds the upload limit for this server. Choose a smaller file or paste the text.");
+      const buffer = await file.arrayBuffer();
+      if (signal.aborted) return;
+      const { fileName, format, warnings, text, segments } = await parseDocumentBuffer(new Uint8Array(buffer), file.name);
+      if (signal.aborted) return;
+      if (!text.trim()) {
+        setUploadError("No readable text was found. For a scanned PDF, upload a text-searchable copy or paste the text.");
         return;
       }
-      if (!response.ok) {
-        const body = await response.json() as { message?: string };
-        if (signal.aborted) return;
-        setUploadError(body.message ?? "We couldn't read this file. Try again or paste the text.");
-        return;
-      }
-      const parsed = await response.json() as ParsedDocument;
-      if (signal.aborted) return;
-      const { fileName, format, warnings, text, segments } = parsed;
       setDocument(text);
       setSourceSegments(segments);
       setUpload({ fileName, format, warnings });
       setNotice(null);
       if (reportSource?.text === text) setReportSource({ text, segments });
-    } catch {
-      if (!signal.aborted) setUploadError("We couldn't upload this file. Check your connection and try again, or paste the text.");
+    } catch (error) {
+      if (!signal.aborted) setUploadError(TextLimitError && error instanceof TextLimitError
+        ? error.message
+        : "We couldn't read this file. Check that it opens, isn't encrypted, and uses a supported format.");
     } finally {
       if (!signal.aborted) setUploading(false);
     }
@@ -1106,7 +1111,7 @@ export default function Home() {
               }}
             />
           </label>
-          <span id="upload-formats" className="text-xs text-muted">PDF, Word, PowerPoint, Excel, or TXT · up to 15 MB</span>
+          <span id="upload-formats" className="text-xs text-muted">PDF, Word, PowerPoint, Excel, or TXT · parsed in your browser</span>
           {upload && sourceSegments && (
             <span role="status" className="max-w-full break-words rounded-full border border-primary/60 px-2.5 py-0.5 text-xs text-primary">
               {upload.fileName} · {upload.format.toUpperCase()} · {sourceSegments.length} {sourceSegments.length === 1 ? "segment" : "segments"}
