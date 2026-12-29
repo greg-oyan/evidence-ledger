@@ -38,6 +38,12 @@ body {
   outline-offset: 3px;
 }
 
+@media (width < 768px), (hover: none), (pointer: coarse) {
+  .keyboard-hint {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

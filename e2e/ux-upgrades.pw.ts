@@ -150,8 +150,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       await page.keyboard.press("?");
       const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-      await expect(shortcuts.getByText("Ctrl/Cmd+K", { exact: true })).toBeVisible();
-      await page.keyboard.press("Escape");
+      if (!isMobile) {
+        await expect(shortcuts.getByText("Ctrl/Cmd+K", { exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
       await expect(shortcuts).toBeHidden();
       await expect(rowToggle).toBeFocused();
 
@@ -179,7 +181,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const palette = page.getByRole("dialog", { name: "Command palette" });
       const accuracy = palette.getByText("View Accuracy page", { exact: true });
       try {
-        await page.getByRole("button", { name: "Search (⌘K)", exact: true }).click();
+        await page.locator("header").getByRole("button", { name: "Search", exact: true }).click();
         await expect(accuracy).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(palette).toBeHidden();
@@ -286,6 +288,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       expect(brand!.height).toBeLessThan(30);
       const tops = await page.locator("header button").evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().top));
       expect(new Set(tops).size).toBe(1);
+      const search = await page.locator("header").getByRole("button", { name: "Search", exact: true }).boundingBox();
+      expect(Math.abs(brand!.y + brand!.height / 2 - (search!.y + search!.height / 2))).toBeLessThan(2);
       await page.getByRole("button", { name: "Watch the free demo", exact: true }).click();
       const summary = page.getByRole("region", { name: "Claim summary" });
       await expect(summary).toHaveCSS("position", isMobile ? "static" : "sticky", { timeout: 15_000 });
@@ -324,6 +328,57 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(error).toContainText("was not found or has expired");
       await expect(error.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
       await expect(error.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+    });
+  });
+}
+
+for (const [width, hasTouch, showHints] of [
+  [1440, false, true],
+  [390, false, false],
+  [1440, true, false],
+] as const) {
+  test.describe(`keyboard hints at ${width}px with ${hasTouch ? "touch" : "mouse"}`, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch });
+
+    test("limits shortcut help to a wide screen with a pointer", async ({ page }) => {
+      await page.goto("/");
+      const header = page.locator("header");
+      const search = header.getByRole("button", { name: "Search", exact: true });
+      await expect(header.getByRole("button")).toHaveCount(2);
+      await expect(header.getByRole("button", { name: /keyboard shortcuts|\?/i })).toHaveCount(0);
+      if (showHints) await expect(search).toHaveAttribute("title", "Search (Ctrl+K / Cmd+K)");
+      else await expect(search).not.toHaveAttribute("title");
+
+      const help = page.locator("footer").getByRole("button", { name: "Keyboard shortcuts", exact: true });
+      const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      if (showHints) {
+        await help.click();
+        await expect(sheet.getByText("Ctrl/Cmd+K", { exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeHidden();
+        await expect(help).toBeFocused();
+      } else {
+        await expect(help).toBeHidden();
+      }
+
+      await search.click();
+      const palette = page.getByRole("dialog", { name: "Command palette" });
+      await expect(palette).toBeVisible();
+      if (showHints) await expect(palette.locator("kbd:visible").first()).toBeVisible();
+      else await expect(palette.locator("kbd:visible")).toHaveCount(0);
+
+      await page.goto("/accuracy");
+      await expect(header.getByRole("button")).toHaveCount(0);
+      await expect(async () => {
+        await page.keyboard.press("Control+k");
+        await expect(palette).toBeVisible({ timeout: 400 });
+      }).toPass({ timeout: 5_000 });
+      const shortcutEntry = palette.getByRole("option", { name: /Keyboard shortcuts/ });
+      if (showHints) await expect(shortcutEntry).toBeVisible();
+      else {
+        await expect(shortcutEntry).toHaveCount(0);
+        await expect(palette.locator("kbd:visible")).toHaveCount(0);
+      }
     });
   });
 }
