@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 export type CommandEntry = {
@@ -23,8 +23,21 @@ export const LANDING_COMMANDS = [
 export const LANDING_COMMAND_PARAM = "ux-command";
 export type LandingCommand = (typeof LANDING_COMMANDS)[number]["id"];
 
+const HIDE_KEYBOARD_HINTS = "(width < 768px), (hover: none), (pointer: coarse)";
+
+function subscribeToKeyboardHints(onChange: () => void) {
+  const media = window.matchMedia(HIDE_KEYBOARD_HINTS);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function canShowKeyboardHints() {
+  return !window.matchMedia(HIDE_KEYBOARD_HINTS).matches;
+}
+
 export function useCommandShortcuts() {
   const [dialog, setDialog] = useState<"palette" | "shortcuts" | null>(null);
+  const showKeyboardHints = useSyncExternalStore(subscribeToKeyboardHints, canShowKeyboardHints, () => false);
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
@@ -32,7 +45,7 @@ export function useCommandShortcuts() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (!blocked) setDialog("palette");
-      } else if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
+      } else if (event.key === "?" && !event.metaKey && !event.ctrlKey && canShowKeyboardHints()) {
         const target = event.target;
         if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
         event.preventDefault();
@@ -42,12 +55,12 @@ export function useCommandShortcuts() {
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
-  return [dialog, setDialog] as const;
+  return [dialog === "shortcuts" && !showKeyboardHints ? null : dialog, setDialog, showKeyboardHints] as const;
 }
 
 export function AccuracyCommands() {
   const router = useRouter();
-  const [dialog, setDialog] = useCommandShortcuts();
+  const [dialog, setDialog, showKeyboardHints] = useCommandShortcuts();
   if (dialog === "shortcuts") {
     return <KeyboardShortcuts onClose={() => setDialog((current) => current === "shortcuts" ? null : current)} />;
   }
@@ -58,7 +71,7 @@ export function AccuracyCommands() {
       action: () => router.push(`/?${LANDING_COMMAND_PARAM}=${command.id}`),
     })),
     { id: "accuracy", label: "View Accuracy page", keywords: "evaluation", action: () => {} },
-    { id: "shortcuts", label: "Keyboard shortcuts (?)", shortcut: "?", action: () => setDialog("shortcuts") },
+    ...(showKeyboardHints ? [{ id: "shortcuts", label: "Keyboard shortcuts", shortcut: "?", action: () => setDialog("shortcuts") }] : []),
   ]} />;
 }
 
@@ -132,7 +145,7 @@ export function CommandPalette({ entries, onClose }: { entries: CommandEntry[]; 
             className={`flex min-h-[44px] w-full items-start justify-between gap-2 rounded border px-3 py-2 text-left text-sm ${entry.disabled ? "opacity-50" : "cursor-pointer hover:border-primary/50"} ${current === entry ? "border-primary/50 bg-primary/10" : "border-transparent"}`}
             onClick={() => { if (!entry.disabled) select(entry); }}>
             <span className="min-w-0 break-words">{entry.label}{entry.detail}</span>
-            <kbd className="shrink-0 text-xs text-muted">{entry.shortcut ?? "Enter"}</kbd>
+            <kbd className="keyboard-hint shrink-0 text-xs text-muted">{entry.shortcut ?? "Enter"}</kbd>
           </li>
         ))}
       </ul>

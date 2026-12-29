@@ -69,7 +69,6 @@ const STATUS_ORDER: DerivedStatus[] = ["Contradicted", "No support found", "Weak
 const SORT_LABELS: Record<SortMode, string> = {
   rank: "Rank", "impact-desc": "Impact (High → Low)", "impact-asc": "Impact (Low → High)", severity: "Status severity",
 };
-const HEADER_BUTTON = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-primary/50 px-3 text-xs font-medium text-primary hover:bg-primary/10";
 
 const STATUS_STYLE: Record<DerivedStatus, string> = {
   Supported: "text-ok border-ok/40 bg-ok/10",
@@ -188,7 +187,7 @@ export default function Home() {
   const [filters, setFilters] = useState<ClaimFilters>(DEFAULT_FILTERS);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [rubricOpen, setRubricOpen] = useState(false);
-  const [keyboardDialog, setKeyboardDialog] = useCommandShortcuts();
+  const [keyboardDialog, setKeyboardDialog, showKeyboardHints] = useCommandShortcuts();
   const [jumpRequest, setJumpRequest] = useState<{ id: string } | null>(null);
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
   const runningRef = useRef(false);
@@ -887,7 +886,6 @@ export default function Home() {
       action: landingActions[command.id],
     })),
     ...(!busy ? [{ id: "accuracy", label: "View Accuracy page", keywords: "evaluation", action: () => router.push("/accuracy") }] : []),
-    { id: "shortcuts", label: "Keyboard shortcuts (?)", shortcut: "?", action: () => setKeyboardDialog("shortcuts") },
     ...(report?.claims ?? []).map((claim) => ({
       id: `claim-${claim.id}`, label: claim.text, keywords: `${claim.status} ${claim.type} ${claim.rubric.decisionImpact}`,
       detail: (
@@ -922,16 +920,21 @@ export default function Home() {
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:px-6 sm:py-10 xl:max-w-6xl">
       {/* ---------- Header ---------- */}
-      <header className="flex-wrap gap-y-2 mb-10 flex items-start justify-between gap-4">
+      <header className="mb-10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
           Evidence Ledger
         </span>
-        <div className="ml-auto flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={() => setRubricOpen(true)} className={HEADER_BUTTON}>Rubric v1.0</button>
-          <button type="button" onClick={() => setKeyboardDialog("palette")} className={HEADER_BUTTON}
-            aria-label="Search (⌘K)">Search<span className="hidden sm:inline">&nbsp;(⌘K)</span></button>
-          <button type="button" onClick={() => setKeyboardDialog("shortcuts")} className={HEADER_BUTTON}
-            aria-label="Keyboard shortcuts (?)">?</button>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button type="button" onClick={() => setRubricOpen(true)}
+            className="inline-flex min-h-[44px] items-center rounded border border-primary/50 px-3 text-xs font-medium text-primary hover:bg-primary/10">Rubric v1.0</button>
+          <button type="button" onClick={() => setKeyboardDialog("palette")}
+            aria-label="Search" title={showKeyboardHints ? "Search (Ctrl+K / Cmd+K)" : undefined}
+            className="inline-flex size-[44px] items-center justify-center rounded text-muted hover:bg-primary/10 hover:text-primary">
+            <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m16 16 4 4" />
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -1288,7 +1291,7 @@ export default function Home() {
             <div className="flex flex-wrap items-center justify-between gap-x-4">
               <p className="text-sm font-semibold">{report.claims.length} total claims</p>
               <button type="button" onClick={() => setKeyboardDialog("palette")}
-                className="min-h-[44px] rounded px-2 text-sm font-semibold text-primary hover:bg-primary/10">⌘K Jump to claim</button>
+                className="min-h-[44px] rounded px-2 text-sm font-semibold text-primary hover:bg-primary/10">Jump to claim</button>
             </div>
             <div className="flex flex-wrap gap-1">
               {STATUS_ORDER.map((status) => (
@@ -1403,7 +1406,11 @@ export default function Home() {
 
       {/* ---------- Footer ---------- */}
       <footer className="mt-12 space-y-1 border-t border-border-subtle pt-6 text-center text-xs text-muted">
-        <p><Link href="/accuracy" className="inline-flex min-h-[44px] items-center text-primary underline underline-offset-4">Accuracy</Link></p>
+        <p className="flex items-center justify-center gap-4">
+          <Link href="/accuracy" className="inline-flex min-h-[44px] items-center text-primary underline underline-offset-4">Accuracy</Link>
+          <button type="button" onClick={() => setKeyboardDialog("shortcuts")}
+            className="keyboard-hint hidden min-h-[44px] rounded underline underline-offset-4 hover:text-primary md:inline">Keyboard shortcuts</button>
+        </p>
         <p>
           Documents are processed in memory and never stored on our servers. Checkout recovery
           uses this browser tab&apos;s session storage.
