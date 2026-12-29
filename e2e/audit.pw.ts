@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
+import { PDFDocument } from "pdf-lib";
 import { BACKGROUND_JOB_THRESHOLD_CHARS } from "../src/lib/config";
 import fixture from "../src/lib/fixtures/sample-audit.json";
 import { SAMPLE_DOCUMENT } from "../src/lib/sample";
@@ -320,6 +321,48 @@ test("uploads Word text, preserves page locations through checkout, and highligh
   await expect(citation).toBeFocused();
   await page.getByRole("textbox").fill(`${source}\nAdded by reviewer.`);
   await expect(page.getByText("synthetic-example.docx · DOCX · 2 segments")).toHaveCount(0);
+});
+
+test("reads a synthetic PDF larger than 10 MiB without sending it to the server", async ({ page }) => {
+  const text = "Synthetic document for browser parsing verification.";
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText(text);
+  await pdf.attach(randomBytes(10 * 1024 * 1024), "synthetic-padding.bin");
+  const buffer = Buffer.from(await pdf.save());
+  expect(buffer.byteLength).toBeGreaterThan(10 * 1024 * 1024);
+
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  await page.goto("/");
+  await page.getByLabel("Upload document").setInputFiles({
+    name: "synthetic-large.pdf",
+    mimeType: "application/pdf",
+    buffer,
+  });
+  await expect(page.getByText("synthetic-large.pdf · PDF · 1 segment")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveValue(text);
+  expect(posts).toEqual([]);
+});
+
+test("reports local file validation and parser errors without replacing the editor", async ({ page }) => {
+  await page.goto("/");
+  const editor = page.getByRole("textbox");
+  await editor.fill(pastedDocument);
+  const upload = page.getByLabel("Upload document");
+  const alert = page.getByRole("main").getByRole("alert");
+
+  for (const [name, buffer, message] of [
+    ["example.png", Buffer.from("Synthetic"), "Choose a PDF, DOCX, PPTX, XLSX, or TXT file."],
+    ["empty.txt", Buffer.alloc(0), "The file is empty."],
+    ["corrupt.docx", Buffer.from("Synthetic"), "We couldn't read this file."],
+    ["long.txt", Buffer.alloc(60_001, "a"), "exceeds the 60,000-character limit"],
+  ] as const) {
+    await upload.setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await expect(alert).toContainText(message);
+    await expect(editor).toHaveValue(pastedDocument);
+  }
 });
 
 test("shows an upload error for unreadable text without replacing the editor", async ({ page }) => {

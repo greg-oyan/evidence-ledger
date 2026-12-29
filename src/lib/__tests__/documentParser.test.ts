@@ -66,6 +66,20 @@ describe("parseDocumentBuffer", () => {
     ]);
   });
 
+  it("preserves multibyte Office text across ZIP stream chunks", async () => {
+    const prefix = "<w:document><w:p><w:r><w:t>";
+    const text = "a".repeat(16_383 - prefix.length) + "é";
+    const buffer = await officeFile({ "word/document.xml": `${prefix}${text}</w:t></w:r></w:p></w:document>` });
+    expect((await parseDocumentBuffer(buffer, "memo.docx")).text).toBe(text);
+  });
+
+  it("rejects Office parts that expand beyond the XML parsing limit", async () => {
+    const zip = new JSZip();
+    zip.file("word/document.xml", " ".repeat(32 * 1024 * 1024 + 1));
+    const buffer = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+    await expect(parseDocumentBuffer(buffer, "too-large.docx")).rejects.toThrow("Office document expands beyond the parsing limit.");
+  });
+
   it("extracts slides in numeric order and ignores notes", async () => {
     const slide = (text: string) => `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
     const buffer = await officeFile({
@@ -120,6 +134,15 @@ describe("parseDocumentBuffer", () => {
     const { text, segments } = await parseDocumentBuffer(buffer, "soft-break.pptx");
     expect(text).toBe("First\nsecond.");
     expect(findCitationInSegments("First second.", segments)).toMatchObject({ matchStart: 0, matchEnd: text.length });
+  });
+
+  it("normalizes relative Office relationship targets", async () => {
+    const buffer = await officeFile({
+      "ppt/presentation.xml": '<p:presentation><p:sldIdLst><p:sldId r:id="slide"/></p:sldIdLst></p:presentation>',
+      "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="slide" Target="../ppt/./slides//tmp/../slide1.xml"/></Relationships>',
+      "ppt/slides/slide1.xml": "<a:p><a:r><a:t>Synthetic slide.</a:t></a:r></a:p>",
+    });
+    expect((await parseDocumentBuffer(buffer, "relative.pptx")).text).toBe("Synthetic slide.");
   });
 
   it("ignores section slide IDs and entries without relationships in the main list", async () => {
