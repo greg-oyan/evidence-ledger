@@ -22,5 +22,5 @@ test("accuracy exposes its evaluation status and a keyboard-accessible way home"
   await expect(main.getByRole("link", { name: "Back to Evidence Ledger" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("link", { name: "Accuracy" })).toHaveAttribute("href", "/accuracy");
+  await expect(page.getByRole("link", { name: "Accuracy", exact: true })).toHaveAttribute("href", "/accuracy");
 });

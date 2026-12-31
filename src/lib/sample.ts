@@ -1,4 +1,4 @@
-// Synthetic sample pitch memo, bundled for the "Load Sample Document" button.
+// Synthetic sample pitch memo, bundled for the free demo.
 // Meridian Analytics is a fictional company; every figure is invented.
 //
 // Planted claim quality (for pipeline evaluation):
