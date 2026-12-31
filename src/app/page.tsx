@@ -47,6 +47,11 @@ const PASS_LABELS = [
 const SUPPORT_SEARCH_LABELS = ["Semantic", "Adversarial", "Section sweep"];
 
 // Replay pacing for the precomputed demo (ms per pass; ~7s total).
+
+// Two findings from that stored report, shown on the page before anyone clicks.
+const DEMO_CONTRADICTION = DEMO_REPORT.claims.find((claim) => claim.contradiction);
+const DEMO_ABSENCE = DEMO_REPORT.claims.find((claim) => claim.absence);
+
 const DEMO_PASS_DURATIONS_MS = [1100, 700, 1100, 1100, 500, 1500, 900];
 
 const PENDING_DOC_KEY = "el-pending-document";
@@ -971,6 +976,8 @@ export default function Home() {
         </p>
       </section>
 
+      <SampleFindings onRunDemo={runDemo} busy={busy} />
+
       {/* ---------- How it works ---------- */}
       <section className="mb-12 grid gap-4 sm:grid-cols-3">
         <h2 className="sr-only">How it works</h2>
@@ -1027,7 +1034,8 @@ export default function Home() {
             <label htmlFor="audit-document">Audit a document</label>
           </h2>
           <span className="text-xs text-muted">
-            One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers
+            One-time {PRICE_DISPLAY} per audit · no account · never stored on our servers ·{" "}
+            <Link href="/accuracy" className="underline underline-offset-2 hover:text-primary">accuracy not yet benchmarked</Link>
           </span>
         </div>
         <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -1045,7 +1053,6 @@ export default function Home() {
         </div>
         <textarea
           id="audit-document"
-          aria-describedby={isEmpty ? "audit-empty" : undefined}
           value={document}
           onChange={(e) => editDocument(e.target.value)}
           readOnly={uploading || uploadCheckoutOpen}
@@ -1080,13 +1087,6 @@ export default function Home() {
               Run audit with my existing payment
             </button>
           )}
-          <button
-            onClick={() => loadExample(SAMPLE_DOCUMENT)}
-            disabled={busy}
-            className="rounded border border-border-subtle px-4 py-2 text-sm text-foreground hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            Load Sample Document
-          </button>
           {(isSample || document === SAMPLE_EXCERPT) && (
             <span className="rounded-full border border-accent/50 px-2.5 py-0.5 text-xs text-accent">
               {SAMPLE_LABEL}
@@ -1135,20 +1135,6 @@ export default function Home() {
             }}>
               Return to editor
             </button>
-          </div>
-        )}
-        {isEmpty && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 rounded border border-border-subtle bg-background p-3">
-            <div className="flex flex-1 items-center gap-3">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-6 w-6 shrink-0 text-primary">
-                <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <p id="audit-empty" className="text-sm text-muted">
-                Paste a document to start an audit, or load the synthetic sample to try the free demo.
-              </p>
-            </div>
-            <button type="button" onClick={jumpToEditor}
-              className="min-h-[44px] rounded px-2 text-sm font-semibold text-primary underline underline-offset-4">Go to editor</button>
           </div>
         )}
         <p role="status" className={online ? "sr-only" : "mt-2 text-sm text-accent"}>
@@ -1423,6 +1409,40 @@ export default function Home() {
         </p>
       </footer>
     </main>
+  );
+}
+
+function SampleFindings({ onRunDemo, busy }: { onRunDemo: () => void; busy: boolean }) {
+  if (!DEMO_CONTRADICTION?.contradiction || !DEMO_ABSENCE) return null;
+  const { passageA, passageB, explanation } = DEMO_CONTRADICTION.contradiction;
+  const card = "flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-5";
+  const quote = "border-l-2 border-accent/60 pl-3 text-sm leading-relaxed text-foreground/90";
+  const badge = (status: DerivedStatus) =>
+    <span className={`self-start rounded-lg border px-2 py-0.5 text-xs ${STATUS_STYLE[status]}`}>{status}</span>;
+  return (
+    <section aria-labelledby="sample-findings" className="mb-12">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="sample-findings" className="text-base font-semibold">What it found in the sample memo</h2>
+        <span className="text-xs text-muted">Synthetic document, stored result</span>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
+        <article className={card}>
+          {badge(DEMO_CONTRADICTION.status)}
+          <blockquote className={quote}>&ldquo;{passageA}&rdquo;</blockquote>
+          <blockquote className={quote}>&ldquo;{passageB}&rdquo;</blockquote>
+          <p className="text-sm leading-relaxed text-muted">{explanation}</p>
+        </article>
+        <article className={card}>
+          {badge(DEMO_ABSENCE.status)}
+          <blockquote className={quote}>&ldquo;{DEMO_ABSENCE.sourceSentence}&rdquo;</blockquote>
+          <p className="text-sm leading-relaxed text-muted">{ABSENCE_STATEMENT}</p>
+          <button type="button" onClick={onRunDemo} disabled={busy}
+            className="mt-auto min-h-[44px] self-start text-sm font-semibold text-primary underline underline-offset-4 disabled:opacity-40">
+            See all {DEMO_REPORT.claims.length} claims
+          </button>
+        </article>
+      </div>
+    </section>
   );
 }
 

@@ -240,7 +240,7 @@ test("shows empty and loading states and exports the completed report", async ({
   await page.goto("/");
   const audit = page.getByRole("button", { name: /^Audit —/ });
   await expect(audit).toBeDisabled();
-  await expect(page.getByText("Paste a document to start an audit", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "What it found in the sample memo" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Download report (JSON)" })).toHaveCount(0);
   await submitDocument(page);
   try {
@@ -503,7 +503,7 @@ test("reconnects to a long paid audit after reload using only the opaque job ID"
   await expect(page.getByRole("heading", { name: "Resumed background audit..." })).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveValue("");
   await expect(page.getByText(/Pass 3: Support search A/)).toBeVisible();
-  await page.getByRole("link", { name: "Accuracy" }).click();
+  await page.getByRole("link", { name: "Accuracy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Accuracy" })).toBeVisible();
   completed = true;
   await expect.poll(() => page.evaluate((id) => navigator.locks.query().then(({ held }) =>

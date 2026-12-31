@@ -12,8 +12,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     test("uses synthetic examples, tracks live search progress, and opens verified sources", async ({ page }) => {
       await page.goto("/");
       const editor = page.getByRole("textbox", { name: "Audit a document", exact: true });
-      await expect(page.getByText(/Paste a document to start an audit/)).toBeVisible();
-      await page.getByRole("button", { name: "Go to editor", exact: true }).click();
+      const findings = page.getByRole("region", { name: "What it found in the sample memo" });
+      await expect(findings.locator("blockquote")).toHaveCount(3);
+      for (const quote of await findings.locator("blockquote").allTextContents()) {
+        expect(SAMPLE_DOCUMENT).toContain(quote.slice(1, -1));
+      }
+      await page.getByRole("button", { name: /^Audit your document/ }).click();
       await expect(editor).toBeFocused();
       await page.getByRole("button", { name: "Synthetic · Short excerpt (3 sections)", exact: true }).click();
       const paragraphs = SAMPLE_DOCUMENT.split("\n\n");
